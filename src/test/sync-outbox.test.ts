@@ -31,7 +31,7 @@ function response(body: unknown, status = 200) {
 }
 
 describe("MobFlow durable incremental outbox contract", () => {
-  it("accepts numeric global and receiving/conference cursors", () => {
+  it("accepts numeric global and independent domain cursors", () => {
     expect(isValidSyncCursor("0")).toBe(true);
     expect(isValidSyncCursor("123456789")).toBe(true);
     expect(isValidSyncCursor("")).toBe(false);
@@ -193,7 +193,7 @@ describe("MobFlow durable incremental outbox contract", () => {
     const apply = vi.fn().mockResolvedValue(undefined);
     const result = await pullSyncEvents(outbox, TENANT, apply, transport, 10, "receiving-conference", ["receiving", "conference"]);
     expect(transport).toHaveBeenCalledWith(
-      "/api/mobflow/sync/events?cursor=10&limit=100&categories=receiving%2Cconference",
+      "/api/mobflow/sync/events?cursor=10&limit=100&categories=receiving%2Cconference&deliveryMode=automatic",
       expect.objectContaining({ method: "GET" }),
     );
     expect(outbox.getCursor).toHaveBeenCalledWith(TENANT, "receiving-conference");
@@ -216,6 +216,19 @@ describe("MobFlow durable incremental outbox contract", () => {
       .rejects.toThrow("categoria fora do escopo");
     expect(apply).not.toHaveBeenCalled();
     expect(outbox.setCursor).not.toHaveBeenCalled();
+  });
+
+  it("requests only manual product events in the catalog cursor", async () => {
+    const outbox = outboxMock();
+    const transport = vi.fn().mockResolvedValue(response({ ok: true, events: [], nextCursor: "50", hasMore: false }));
+    await pullSyncEvents(outbox, TENANT, vi.fn(), transport, 10, "catalog", ["catalog"], {
+      deliveryMode: "manual", entityTypes: ["product"],
+    });
+    expect(transport).toHaveBeenCalledWith(
+      "/api/mobflow/sync/events?cursor=0&limit=100&categories=catalog&deliveryMode=manual&entityTypes=product",
+      expect.objectContaining({ method: "GET" }),
+    );
+    expect(outbox.setCursor).toHaveBeenCalledWith(TENANT, "50", "catalog");
   });
 
   it("applies automatic events and advances over skipped manual sequences", async () => {
