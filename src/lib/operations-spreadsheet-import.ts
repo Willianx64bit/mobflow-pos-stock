@@ -2,6 +2,24 @@ import * as XLSX from "xlsx";
 
 type ImportProduct = { id: string; code: string; unit?: string | null; stock?: number };
 type ImportRow = { productId: string; quantity: number };
+async function lookupProductsByCodes(codes: string[]): Promise<ImportProduct[]> {
+  const batches: string[][] = [];
+  for (let index = 0; index < codes.length; index += 250) batches.push(codes.slice(index, index + 250));
+  const results: ImportProduct[] = [];
+  for (let index = 0; index < batches.length; index += 4) {
+    const pages = await Promise.all(batches.slice(index, index + 4).map(async (batch) => {
+      const params = new URLSearchParams({ limit: "500", codes: JSON.stringify(batch) });
+      const response = await fetch("/api/mobflow/products?" + params.toString(), { cache: "no-store", credentials: "include" });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok || body?.ok !== true || !Array.isArray(body?.products)) {
+        throw new Error(String(body?.error ?? "Não foi possível localizar os códigos da planilha no Neon."));
+      }
+      return body.products as ImportProduct[];
+    }));
+    results.push(...pages.flat());
+  }
+  return results;
+}
 
 export async function ensureOnlineOperationsImport(): Promise<void> {
   try {
@@ -41,7 +59,10 @@ export async function parseOperationsSpreadsheet(
   const headers = rows[headerIndex].map(normalize);
   const codeColumn = headers.indexOf("codigo");
   const quantityColumn = headers.indexOf("quantidade");
-  const byCode = new Map(products.map((product) => [String(product.code ?? "").trim(), product]));
+  const fileCodes = Array.from(new Set(rows.slice(headerIndex + 1).map((row) => String(row[codeColumn] ?? "").trim()).filter(Boolean)));
+  if (fileCodes.length > 5000) throw new Error("A planilha ultrapassa o limite de 5.000 códigos por importação.");
+  const onlineProducts = await lookupProductsByCodes(fileCodes);
+  const byCode = new Map([...products, ...onlineProducts].map((product) => [String(product.code ?? "").trim(), product]));
   const seen = new Set<string>();
   const existing = new Set(existingProductIds);
   const parsed: ImportRow[] = [];
