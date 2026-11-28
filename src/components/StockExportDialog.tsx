@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import * as XLSX from "xlsx";
-import type { Product } from "@/lib/store";
+import { actions, type Product } from "@/lib/store";
 
 type ExportField = "alternateCode" | "ref" | "barcode" | "description" | "quantity" | "cost" | "price";
 type QuantityMode = "any" | "greater" | "less" | "equal" | "negative";
@@ -32,22 +32,22 @@ export function buildStockExportRows(products: Product[], selected: ExportField[
   return { columns, rows };
 }
 
-export function StockExportDialog({ products, onClose }: { products: Product[]; onClose: () => void }) {
+export function StockExportDialog({ onClose }: { onClose: () => void }) {
   const [selectedFields, setSelectedFields] = useState<ExportField[]>(["barcode", "description", "quantity"]);
   const [selectedProducts, setSelectedProducts] = useState<string[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
   const [search, setSearch] = useState("");
   const [quantityMode, setQuantityMode] = useState<QuantityMode>("any");
   const [quantityValue, setQuantityValue] = useState("0");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [hasApplied, setHasApplied] = useState(false);
+  const [allProductsLoaded, setAllProductsLoaded] = useState(false);
 
-  const hasSearch = search.trim().length > 0;
+  const hasFilter = search.trim().length > 0 || quantityMode !== "any";
   const filteredProducts = useMemo(() => {
-    const term = search.trim().toLocaleLowerCase("pt-BR");
     const target = Number(quantityValue);
-    if (!term) return [];
     return products.filter((product) => {
-      const matchesSearch = [product.name, product.code, product.ref ?? "", ...(product.barcodes ?? [])]
-        .some((value) => String(value).toLocaleLowerCase("pt-BR").includes(term));
-      if (!matchesSearch) return false;
       switch (quantityMode) {
         case "greater": return Number.isFinite(target) && product.stock > target;
         case "less": return Number.isFinite(target) && product.stock < target;
@@ -56,11 +56,11 @@ export function StockExportDialog({ products, onClose }: { products: Product[]; 
         default: return true;
       }
     });
-  }, [products, search, quantityMode, quantityValue]);
+  }, [products, quantityMode, quantityValue]);
 
   const allFieldsSelected = selectedFields.length === allFields.length;
   const allVisibleProductsSelected = filteredProducts.length > 0 && filteredProducts.every((product) => selectedProducts.includes(product.id));
-  const exportProducts = products.filter((product) => selectedProducts.includes(product.id));
+  const exportProducts = filteredProducts.filter((product) => selectedProducts.includes(product.id));
 
   const toggleField = (field: ExportField) => setSelectedFields((current) =>
     current.includes(field) ? current.filter((item) => item !== field) : [...current, field]
@@ -72,6 +72,54 @@ export function StockExportDialog({ products, onClose }: { products: Product[]; 
     }
     return Array.from(new Set([...current, ...filteredProducts.map((product) => product.id)]));
   });
+
+  const applyFilters = async () => {
+    if (!hasFilter || loading) return;
+    setLoading(true);
+    setError("");
+    setHasApplied(false);
+    setAllProductsLoaded(false);
+    setSelectedProducts([]);
+    try {
+      const found: Product[] = [];
+      let cursor: string | null = null;
+      do {
+        const page = await actions.loadStockCatalogPage(search.trim(), cursor, false, 100);
+        found.push(...page.products);
+        cursor = page.hasMore ? page.nextCursor : null;
+        if (page.hasMore && !cursor) throw new Error("A consulta retornou uma paginação inválida.");
+      } while (cursor);
+      setProducts(found);
+      setHasApplied(true);
+    } catch (cause) {
+      setProducts([]);
+      setError(cause instanceof Error ? cause.message : "Não foi possível buscar os produtos na Neon.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const loadAllProducts = async () => {
+    if (loading || !window.confirm("Exportar todos os produtos pode demorar dependendo do tamanho do catálogo. Deseja continuar?")) return;
+    setLoading(true);
+    setError("");
+    setHasApplied(false);
+    setAllProductsLoaded(false);
+    setSelectedProducts([]);
+    try {
+      const all = await actions.loadStockCatalog();
+      if (!all.length) throw new Error("Nenhum produto foi retornado pelo catálogo.");
+      setProducts(all);
+      setSelectedProducts(all.map((product) => product.id));
+      setHasApplied(true);
+      setAllProductsLoaded(true);
+    } catch (cause) {
+      setProducts([]);
+      setError(cause instanceof Error ? cause.message : "Não foi possível carregar todos os produtos da Neon.");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const download = () => {
     if (!selectedFields.length || !exportProducts.length) return;
@@ -123,12 +171,11 @@ export function StockExportDialog({ products, onClose }: { products: Product[]; 
                   </label>
                 ))}
               </div>
-              <p className="text-xs text-muted-foreground">{selectedFields.length} de {allFields.length} colunas selecionadas. Os três tipos de código ficam disponíveis na mesma lista.</p>
+              <p className="text-xs text-muted-foreground">{selectedFields.length} de {allFields.length} colunas selecionadas.</p>
             </section>
 
             <section className="min-w-0 space-y-4">
               <h3 className="font-semibold text-foreground">Produtos para exportar</h3>
-
               <div className="grid gap-3 rounded-xl border border-border bg-background/40 p-4 md:grid-cols-[minmax(180px,1fr)_190px_130px]">
                 <label className="space-y-1.5">
                   <span className="text-xs font-semibold text-muted-foreground">Buscar produto</span>
@@ -149,13 +196,25 @@ export function StockExportDialog({ products, onClose }: { products: Product[]; 
                   <input type="number" value={quantityValue} onChange={(event) => setQuantityValue(event.target.value)} disabled={quantityMode === "any" || quantityMode === "negative"} className={inputClass} />
                 </label>
               </div>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => void applyFilters()} disabled={!hasFilter || loading} className="rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground disabled:opacity-50">
+                  {loading && !allProductsLoaded ? "Buscando…" : "Aplicar filtros"}
+                </button>
+                <button type="button" onClick={() => void loadAllProducts()} disabled={loading} className="rounded-lg border border-border px-4 py-2.5 text-sm font-semibold text-foreground hover:bg-accent disabled:opacity-50">
+                  {loading && allProductsLoaded ? "Carregando todos…" : "Exportar todos os produtos"}
+                </button>
+              </div>
+              <p className="text-xs text-muted-foreground">A busca na Neon só acontece ao aplicar um filtro. Exportar todos exige confirmação e pode demorar em catálogos grandes.</p>
 
-              {hasSearch && (
+              {loading && <p className="rounded-lg border border-border px-4 py-5 text-center text-sm text-muted-foreground">Consultando produtos na Neon…</p>}
+              {error && <p role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive">{error}</p>}
+              {!loading && hasApplied && (
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-sm font-semibold text-foreground">{filteredProducts.length.toLocaleString("pt-BR")} produto(s) encontrado(s){allProductsLoaded ? " · catálogo completo" : ""}</span>
                     <label className="flex min-h-10 items-center gap-3 rounded-lg px-2 text-sm font-semibold text-foreground hover:bg-accent cursor-pointer">
                       <input type="checkbox" checked={allVisibleProductsSelected} onChange={toggleVisibleProducts} disabled={!filteredProducts.length} className="h-4 w-4 accent-primary" />
-                      Selecionar todos os produtos encontrados
+                      Selecionar todos os encontrados
                     </label>
                   </div>
                   <div className="max-h-[360px] overflow-auto rounded-xl border border-border">
@@ -176,6 +235,7 @@ export function StockExportDialog({ products, onClose }: { products: Product[]; 
                   </div>
                 </>
               )}
+              {!loading && !hasApplied && !error && <p className="rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">Aplique um filtro para buscar produtos ou escolha “Exportar todos os produtos”.</p>}
             </section>
           </div>
         </div>
@@ -183,7 +243,7 @@ export function StockExportDialog({ products, onClose }: { products: Product[]; 
         <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border bg-background/60 px-5 py-4 md:px-7">
           <div className="flex items-center gap-2">
             <button type="button" onClick={onClose} className="rounded-xl border border-border px-4 py-3 text-sm font-semibold text-foreground hover:bg-accent">Cancelar</button>
-            <button type="button" onClick={download} disabled={!selectedFields.length || !exportProducts.length} className="rounded-xl bg-primary px-5 py-3 text-sm font-bold text-primary-foreground hover:bg-primary/85 disabled:opacity-50">Baixar planilha</button>
+            <button type="button" onClick={download} disabled={!selectedFields.length || !exportProducts.length || loading} className="rounded-xl bg-primary px-5 py-3 text-sm font-bold text-primary-foreground hover:bg-primary/85 disabled:opacity-50">Baixar planilha ({exportProducts.length})</button>
           </div>
         </footer>
       </section>
