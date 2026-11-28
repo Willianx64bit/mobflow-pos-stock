@@ -232,11 +232,11 @@ export class SyncOutbox {
     }
     const metaStore = transaction.objectStore(META);
     metaStore.delete(`cursor:${tenantId}`);
-    metaStore.delete(`cursor:${tenantId}:receiving-conference`);
+    for (const scope of ["receiving-conference", "catalog", "promotions", "contacts"]) metaStore.delete(`cursor:${tenantId}:${scope}`);
     await transactionDone(transaction);
   }
 
-  async getCursor(tenantId: string, scope: "global" | "receiving-conference" = "global"): Promise<string> {
+  async getCursor(tenantId: string, scope: "global" | "receiving-conference" | "catalog" | "promotions" | "contacts" = "global"): Promise<string> {
     const db = await this.db();
     const transaction = db.transaction(META, "readonly");
     const key = scope === "global" ? `cursor:${tenantId}` : `cursor:${tenantId}:${scope}`;
@@ -245,7 +245,7 @@ export class SyncOutbox {
     return record?.value ?? "0";
   }
 
-  async setCursor(tenantId: string, cursor: string, scope: "global" | "receiving-conference" = "global"): Promise<void> {
+  async setCursor(tenantId: string, cursor: string, scope: "global" | "receiving-conference" | "catalog" | "promotions" | "contacts" = "global"): Promise<void> {
     if (!isValidSyncCursor(cursor)) throw new Error("Cursor incremental inválido.");
     const db = await this.db();
     const transaction = db.transaction(META, "readwrite");
@@ -314,14 +314,17 @@ export async function pullSyncEvents(
   applyEvents: (events: SyncEvent[]) => Promise<void> | void,
   transport: SyncTransport = fetch,
   maxPages = 10,
-  scope: "global" | "receiving-conference" = "global",
+  scope: "global" | "receiving-conference" | "catalog" | "promotions" | "contacts" = "global",
   categories?: readonly string[],
+  options: { deliveryMode?: "automatic" | "manual"; entityTypes?: readonly string[] } = {},
 ): Promise<{ applied: number; cursor: string; hasMore: boolean }> {
   let cursor = await outbox.getCursor(tenantId, scope);
   let applied = 0, hasMore = false;
   for (let pageNumber = 0; pageNumber < Math.max(1, maxPages); pageNumber++) {
     const categoryQuery = categories?.length ? `&categories=${encodeURIComponent(categories.join(","))}` : "";
-    const response = await transport(`/api/mobflow/sync/events?cursor=${encodeURIComponent(cursor)}&limit=100${categoryQuery}`, {
+    const deliveryModeQuery = `&deliveryMode=${encodeURIComponent(options.deliveryMode ?? "automatic")}`;
+    const entityTypesQuery = options.entityTypes?.length ? `&entityTypes=${encodeURIComponent(options.entityTypes.join(","))}` : "";
+    const response = await transport(`/api/mobflow/sync/events?cursor=${encodeURIComponent(cursor)}&limit=100${categoryQuery}${deliveryModeQuery}${entityTypesQuery}`, {
       method: "GET", credentials: "same-origin",
     });
     if (!response.ok) throw new Error(`Falha ao receber alterações do Neon (HTTP ${response.status}).`);
@@ -333,6 +336,8 @@ export async function pullSyncEvents(
     let previousSequence = BigInt(cursor);
     for (const event of body.events) {
       if (categories?.length && !categories.includes(event.category)) throw new Error("A API retornou categoria fora do escopo deste cursor.");
+      if (options.entityTypes?.length && !options.entityTypes.includes(event.entity_type)) throw new Error("A API retornou tipo fora do escopo deste cursor.");
+      if (options.deliveryMode && event.delivery_mode !== options.deliveryMode) throw new Error("A API retornou modo fora do escopo deste cursor.");
       if (!/^\d+$/.test(event.sequence) || BigInt(event.sequence) <= previousSequence) {
         throw new Error("A página de eventos contém sequência inválida ou fora de ordem.");
       }
