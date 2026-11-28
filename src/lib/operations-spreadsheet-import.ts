@@ -47,7 +47,9 @@ export async function parseOperationsSpreadsheet(
   const workbook = XLSX.read(await file.arrayBuffer(), { type: "array", raw: false });
   const sheetName = workbook.SheetNames[0];
   if (!sheetName) throw new Error("A planilha está vazia.");
-  const rows = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[sheetName], { header: 1, defval: "", raw: false });
+  const worksheet = workbook.Sheets[sheetName];
+  if (!worksheet) throw new Error("A primeira aba da planilha não pôde ser lida.");
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(worksheet, { header: 1, defval: "", raw: false });
   if (!rows.length) throw new Error("A planilha está vazia.");
 
   const normalize = (value: unknown) => String(value ?? "").trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase();
@@ -56,7 +58,9 @@ export async function parseOperationsSpreadsheet(
     return headers.includes("codigo") && headers.includes("quantidade");
   });
   if (headerIndex < 0) throw new Error("Cabeçalho não encontrado. Use as colunas CÓDIGO e QUANTIDADE.");
-  const headers = rows[headerIndex].map(normalize);
+  const headerRow = rows[headerIndex];
+  if (!headerRow) throw new Error("Cabeçalho inválido na planilha.");
+  const headers = headerRow.map(normalize);
   const codeColumn = headers.indexOf("codigo");
   const quantityColumn = headers.indexOf("quantidade");
   const fileCodes = Array.from(new Set(rows.slice(headerIndex + 1).map((row) => String(row[codeColumn] ?? "").trim()).filter(Boolean)));
@@ -70,6 +74,7 @@ export async function parseOperationsSpreadsheet(
 
   for (let index = headerIndex + 1; index < rows.length; index++) {
     const row = rows[index];
+    if (!row) continue;
     const code = String(row[codeColumn] ?? "").trim();
     const rawQuantity = String(row[quantityColumn] ?? "").trim();
     if (!code && !rawQuantity) continue;
