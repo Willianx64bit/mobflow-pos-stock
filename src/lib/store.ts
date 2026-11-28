@@ -511,8 +511,47 @@ async function restoreOutboxBackup(tenantId: string) {
   writeOutboxBackup(remaining);
 }
 
-function enqueueDomainCommand(domain: "sales" | "cash" | "stock", payload: Record<string, unknown>): boolean {
+function enqueueDomainCommand(domain: "sales" | "cash" | "stock", payload: Record<string, unknown>, options?: { requireOnline?: boolean }): boolean {
   if (typeof window === "undefined") return false;
+  if (options?.requireOnline) {
+    const tenantId = cloudAccountId ?? localStorage.getItem(OWNER_KEY);
+    if (!tenantId) return false;
+    try {
+      const idempotencyKey = typeof payload["idempotencyKey"] === "string" ? String(payload["idempotencyKey"]) : crypto.randomUUID();
+      const stablePayload = { ...payload, idempotencyKey };
+      const command = createSyncCommand({ tenantId, domain, payload: stablePayload, idempotencyKey });
+      lastDomainCommandPromise = (async () => {
+        const session = await callMobFlowApi("/api/mobflow/session-context", { cache: "no-store" });
+        if (!session.response.ok || session.body.ok !== true || session.body.accountId !== tenantId) {
+          throw new Error("A importação exige uma conexão ativa e uma sessão válida no Neon. Nenhuma operação foi colocada na fila offline.");
+        }
+        if (isDesktopRuntime()) {
+          cloudReady = true;
+          cloudAccountId = tenantId;
+          sessionStorage.removeItem("mobflow-desktop-offline");
+          window.dispatchEvent(new Event("mobflow-offline-state-changed"));
+        }
+        const result = await callMobFlowApi(command.endpoint, {
+          method: "POST",
+          body: JSON.stringify(stablePayload),
+          cache: "no-store",
+        });
+        if (!result.response.ok || result.body.ok !== true) {
+          throw new Error(String(result.body.error ?? result.body.message ?? "O Neon não confirmou a operação importada."));
+        }
+        if (incrementalSyncEnabled()) {
+          void syncNow().catch((error) => console.warn("[MobFlow Sync] Atualização após lote importado adiada:", error));
+        } else {
+          await hydrateStore().catch(() => undefined);
+        }
+      })();
+      void lastDomainCommandPromise.catch((error) => console.error("[MobFlow Online-only] Operação importada não confirmada:", error));
+      return true;
+    } catch (error) {
+      console.error("[MobFlow Online-only] Não foi possível preparar a operação:", error);
+      return false;
+    }
+  }
   // Until incremental events are approved, critical operations go straight to
   // their transactional Neon endpoints. They are never treated as completed
   // merely because they were placed in the local outbox.
@@ -1674,7 +1713,7 @@ export const actions = {
     const movements = field === "stock" && product.stock !== value ? [movementEntry({ operationId: `field:${uid()}`, date: new Date().toISOString(), type: "Ajuste manual", productId: id, productCode: product.code, productName: product.name, unit: product.unit, quantity: Math.abs(value - product.stock), totalValue: Math.round(Math.abs(value - product.stock) * product.price * 100) / 100, stockBefore: product.stock, stockAfter: value, delta: value - product.stock, details: "Alteração direta do estoque" })] : [];
     set({ products: state.products.map((x) => (x.id === id ? { ...x, [field]: value } : x)), stockMovements: [...movements, ...(state.stockMovements ?? [])] });
   },
-  applyStockAdjustmentBatch(input: { reason: string; items: { productId: string; mode: "somar" | "definir"; quantity: number }[] }) {
+  applyStockAdjustmentBatch(input: { reason: string; items: { productId: string; mode: "somar" | "definir"; quantity: number }[]; requireOnline?: boolean }) {
     const reason = input.reason.trim();
     if (!reason || !input.items.length) return false;
     const prepared = input.items.map((item) => {
@@ -1704,7 +1743,7 @@ export const actions = {
     const queued = enqueueDomainCommand("stock", {
       operationId: id, operationType: "adjustment", reason,
       items: items.map((item) => ({ productId: item.productId, mode: item.mode === "definir" ? "set" : "add", quantity: item.quantity })),
-    });
+    }, { requireOnline: input.requireOnline });
     if (!queued || incrementalSyncEnabled()) {
       set({ products: updatedProducts, stockAdjustments: [adjustment, ...(state.stockAdjustments ?? [])], stockMovements: [...stockMovements, ...(state.stockMovements ?? [])] }, { persist: !queued });
     }
@@ -1712,7 +1751,7 @@ export const actions = {
     // hydrateStore refreshes the authoritative state before confirmLastDomainCommand resolves.
     return id;
   },
-  async applyStockWriteoff(input: { reason: "Perda" | "Consumo" | "Doação"; donationDestination?: string | undefined; costMode: "compra" | "venda" | "media"; items: { productId: string; quantity: number }[] }) {
+  async applyStockWriteoff(input: { reason: "Perda" | "Consumo" | "Doação"; donationDestination?: string | undefined; costMode: "compra" | "venda" | "media"; items: { productId: string; quantity: number }[]; requireOnline?: boolean }) {
     const reason = input.reason;
     if (!input.items.length || (reason === "Doação" && !input.donationDestination?.trim())) return false;
     const prepared = input.items.map((item) => {
@@ -1759,7 +1798,7 @@ export const actions = {
       return false;
     }
   },
-  async applyStockTransfer(input: { destinationName: string; destinationDocument?: string; destinationPhone?: string; destinationStreet?: string; destinationNumber?: string; destinationCep?: string; destinationNeighborhood?: string; destinationCity?: string; destinationState?: string; costMode: "compra" | "venda" | "media"; items: { productId: string; quantity: number }[] }) {
+  async applyStockTransfer(input: { destinationName: string; destinationDocument?: string; destinationPhone?: string; destinationStreet?: string; destinationNumber?: string; destinationCep?: string; destinationNeighborhood?: string; destinationCity?: string; destinationState?: string; costMode: "compra" | "venda" | "media"; items: { productId: string; quantity: number }[]; requireOnline?: boolean }) {
     if (!input.destinationName.trim() || !input.items.length) return false;
     const prepared = input.items.map((item) => {
       const p = state.products.find((x) => x.id === item.productId);
