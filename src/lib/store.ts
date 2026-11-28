@@ -1547,7 +1547,12 @@ export async function applyIncrementalEvents(events: import("@/lib/sync-outbox")
     next.contacts = contacts;
   }
   state = next;
-  if (state.products !== previousProducts) await persistCatalogDelta(previousProducts, state.products).catch((error) => console.warn("[MobFlow Catalog] Incremental product event could not be stored:", error));
+  const includesProductChanges = events.some((event) =>
+    event.entity_type === "product" && ["catalog", "price", "stock"].includes(event.category)
+  );
+  if (includesProductChanges && state.products !== previousProducts) {
+    await persistCatalogDelta(previousProducts, state.products).catch((error) => console.warn("[MobFlow Catalog] Incremental product event could not be stored:", error));
+  }
   if (events.some((event) => event.category === "settings" && event.entity_type === "company_settings")) {
     const privateData = await loadPrivateData([]);
     state = { ...state, settings: { ...state.settings, ...privateData.settings } };
