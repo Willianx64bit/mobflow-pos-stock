@@ -1276,9 +1276,11 @@ export async function hydrateStore() {
       const remoteState = stateResult.body.state;
       if (typeof stateResult.body.syncCursor === "string") {
         await syncOutbox.setCursor(accountId, stateResult.body.syncCursor);
-        const receivingCursor = await syncOutbox.getCursor(accountId, "receiving-conference");
-        if (receivingCursor === "0") {
-          await syncOutbox.setCursor(accountId, stateResult.body.syncCursor, "receiving-conference");
+        for (const scope of ["receiving-conference", "catalog", "promotions", "contacts"] as const) {
+          const currentCursor = await syncOutbox.getCursor(accountId, scope);
+          if (currentCursor === "0") {
+            await syncOutbox.setCursor(accountId, stateResult.body.syncCursor, scope);
+          }
         }
       }
       if (remoteState && typeof remoteState === "object") {
@@ -1515,12 +1517,37 @@ export async function clearLocalPendingOperations(): Promise<{ pending: number; 
 
 export async function applyIncrementalEvents(events: import("@/lib/sync-outbox").SyncEvent[]) {
   if (catalogRefreshBarrier) await catalogRefreshBarrier;
+  const changedContacts = events.filter((event) =>
+    event.category === "master_data" && event.entity_type === "business_contact" &&
+    event.payload?.["privateDetailsAvailable"] === true && event.payload?.["operation"] !== "delete"
+  );
+  const contactIds = [...new Set(changedContacts.map((event) => event.entity_id))];
+  const refreshedContacts = (await Promise.all(contactIds.map(async (id) => {
+    const result = await callMobFlowApi("/api/mobflow/private-data?kind=contact&id=" + encodeURIComponent(id));
+    // A contact may have been deleted after an upsert earlier in the same page.
+    if (result.response.status === 404) return null;
+    if (!result.response.ok || result.body.ok !== true || !result.body.record) {
+      throw new Error("Não foi possível atualizar um cliente ou fornecedor no dispositivo.");
+    }
+    const contact = result.body.record as BusinessContact;
+    if (contact.id !== id || (contact.type !== "Cliente" && contact.type !== "Fornecedor") || !contact.name?.trim()) {
+      throw new Error("O Neon retornou um cadastro inválido; o cursor de contatos não será avançado.");
+    }
+    return contact;
+  }))).filter((contact): contact is BusinessContact => contact !== null);
   const previousProducts = state.products;
   const next = applySyncEventsToState(state, events);
+  if (refreshedContacts.length) {
+    const contacts = [...(next.contacts ?? [])];
+    for (const contact of refreshedContacts) {
+      const index = contacts.findIndex((item) => item.id === contact.id);
+      if (index < 0) contacts.unshift(contact);
+      else contacts[index] = contact;
+    }
+    next.contacts = contacts;
+  }
   state = next;
   if (state.products !== previousProducts) await persistCatalogDelta(previousProducts, state.products).catch((error) => console.warn("[MobFlow Catalog] Incremental product event could not be stored:", error));
-  // Contact records are private master data: automatic event delivery only signals
-  // that something changed. Full contact details are fetched only by the manual button.
   if (events.some((event) => event.category === "settings" && event.entity_type === "company_settings")) {
     const privateData = await loadPrivateData([]);
     state = { ...state, settings: { ...state.settings, ...privateData.settings } };
@@ -1566,6 +1593,28 @@ export async function syncNewContacts(): Promise<number> {
     listeners.forEach((listener) => listener());
   }
   return additions.length;
+}
+
+/**
+ * Online-only incremental synchronization for manually managed master data.
+ * Each stream starts at the tenant snapshot cursor and receives only later
+ * manual events; no full catalog, promotion, or contact list is downloaded.
+ */
+export async function syncManualDomains(): Promise<{ products: number; promotions: number; contacts: number }> {
+  if (!cloudReady || !cloudAccountId) await hydrateStore();
+  const tenantId = cloudAccountId;
+  if (!tenantId || !cloudReady) throw new Error("Não foi possível validar a empresa para sincronizar cadastros.");
+
+  const catalogPull = await pullSyncEvents(syncOutbox, tenantId, applyIncrementalEvents, fetch, 10, "catalog", ["catalog"], {
+    deliveryMode: "manual", entityTypes: ["product"],
+  });
+  const promotionPull = await pullSyncEvents(syncOutbox, tenantId, applyIncrementalEvents, fetch, 10, "promotions", ["promotions"], {
+    deliveryMode: "manual", entityTypes: ["promotion"],
+  });
+  const contactPull = await pullSyncEvents(syncOutbox, tenantId, applyIncrementalEvents, fetch, 10, "contacts", ["master_data"], {
+    deliveryMode: "manual", entityTypes: ["business_contact"],
+  });
+  return { products: catalogPull.applied, promotions: promotionPull.applied, contacts: contactPull.applied };
 }
 
 async function performSyncNow(options: { retryFailed?: boolean } = {}) {
