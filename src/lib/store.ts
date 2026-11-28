@@ -1156,17 +1156,21 @@ export async function applyIncrementalEvents(events: import("@/lib/sync-outbox")
     event.category === "master_data" && event.entity_type === "business_contact" &&
     event.payload?.["privateDetailsAvailable"] === true && event.payload?.["operation"] !== "delete"
   );
-  const refreshedContacts = await Promise.all(changedContacts.map(async (event) => {
-    const result = await callMobFlowApi("/api/mobflow/private-data?kind=contact&id=" + encodeURIComponent(event.entity_id));
+  const contactIds = [...new Set(changedContacts.map((event) => event.entity_id))];
+  const refreshedContacts = (await Promise.all(contactIds.map(async (id) => {
+    const result = await callMobFlowApi("/api/mobflow/private-data?kind=contact&id=" + encodeURIComponent(id));
+    // A record may have been deleted after an earlier upsert event in this same page.
+    // Its ordered tombstone is applied below; a 404 must not block the cursor forever.
+    if (result.response.status === 404) return null;
     if (!result.response.ok || result.body.ok !== true || !result.body.record) {
       throw new Error("Não foi possível atualizar um cliente ou fornecedor no dispositivo.");
     }
     const contact = result.body.record as BusinessContact;
-    if (contact.id !== event.entity_id || (contact.type !== "Cliente" && contact.type !== "Fornecedor") || !contact.name?.trim()) {
+    if (contact.id !== id || (contact.type !== "Cliente" && contact.type !== "Fornecedor") || !contact.name?.trim()) {
       throw new Error("O Neon retornou um cadastro inválido; o cursor de contatos não será avançado.");
     }
     return contact;
-  }));
+  }))).filter((contact): contact is BusinessContact => contact !== null);
   const next = applySyncEventsToState(state, events);
   if (refreshedContacts.length) {
     const contacts = [...(next.contacts ?? [])];
