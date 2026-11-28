@@ -42,6 +42,21 @@ function BaixaProdutos() {
     XLSX.writeFile(workbook, "modelo-importacao-produtos.xlsx");
   };
 
+
+  const handleSpreadsheetImport = async (file: File | null) => {
+    if (!file) return;
+    setError(""); setMessage("");
+    try {
+      await ensureOnlineOperationsImport();
+      const imported = await parseOperationsSpreadsheet(file, products, drafts.map((draft) => draft.productId));
+      setDrafts((old) => [...old, ...imported.map((item) => ({ productId: item.productId, quantity: String(item.quantity) }))]);
+      setImportedSpreadsheet(true);
+      setMessage(`${imported.length} produto(s) importado(s). Confira o lote antes de confirmar.`);
+    } catch (importError) {
+      setError(importError instanceof Error ? importError.message : "Não foi possível importar a planilha.");
+    }
+  };
+
  const downloadDANFE = (note:any) => {
   if (!note) return;
   // Imprime a própria DANFE renderizada na tela, preservando o layout,
