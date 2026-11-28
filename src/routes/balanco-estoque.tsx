@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
+import { ensureOnlineOperationsImport, parseOperationsSpreadsheet } from "@/lib/operations-spreadsheet-import";
 import { AppHeader } from "@/components/AppHeader";
 import { productHasBarcode, actions, confirmLastDomainCommand, hydrateStore, useStore, type Product } from "@/lib/store";
 import { ArrowLeft, CheckCircle2, PackagePlus, Search, Scale, Trash2, X, Pencil, Save, Download, Filter, Loader2, History } from "lucide-react";
@@ -31,6 +32,7 @@ function BalancoEstoque() {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [operation, setOperation] = useState<"somar" | "definir">("somar");
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
+  const [importedSpreadsheet, setImportedSpreadsheet] = useState(false);
 
   useEffect(() => {
     let permissions: string[] = [];
@@ -100,6 +102,7 @@ function BalancoEstoque() {
 
   const saveBatch = async () => {
     if (saving) return;
+    if (importedSpreadsheet) { try { await ensureOnlineOperationsImport(); } catch (onlineError) { setError(onlineError instanceof Error ? onlineError.message : "A confirmação da importação exige conexão com a internet."); return; } }
     if (!reason.trim()) { setError("O motivo do ajuste é obrigatório."); return; }
     if (!drafts.length) { setError("Adicione pelo menos um produto ao balanço."); return; }
     const payload: { productId: string; mode: "somar" | "definir"; quantity: number }[] = [];
@@ -147,6 +150,21 @@ function BalancoEstoque() {
     XLSX.utils.book_append_sheet(workbook, worksheet, "Importação");
     XLSX.writeFile(workbook, "modelo-importacao-produtos.xlsx");
   };
+
+  const handleSpreadsheetImport = async (file: File | null) => {
+    if (!file) return;
+    setError(""); setMessage("");
+    try {
+      await ensureOnlineOperationsImport();
+      const imported = await parseOperationsSpreadsheet(file, products, drafts.map((draft) => draft.productId), operation);
+      setDrafts((old) => [...old, ...imported.map((item) => ({ ...item, mode: operation, quantity: String(item.quantity) }))]);
+      setImportedSpreadsheet(true);
+      setMessage(`${imported.length} produto(s) importado(s). Confira o lote antes de confirmar.`);
+    } catch (importError) {
+      setError(importError instanceof Error ? importError.message : "Não foi possível importar a planilha.");
+    }
+  };
+
   const fmtDate = (date: string) => {
     const parsed = new Date(date);
     return Number.isNaN(parsed.getTime()) ? date : parsed.toLocaleString("pt-BR");
@@ -219,7 +237,7 @@ function BalancoEstoque() {
                 <p className="text-sm md:text-base text-muted-foreground">Operação: {operation === "somar" ? "Somar ao saldo atual" : "Definir novo saldo total"}</p>
               </div>
           <div className="mt-6">
-            <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-border bg-secondary/40 p-3"><div><div className="flex items-center gap-2"><p className="text-sm md:text-base font-semibold text-heading">Ação rápida</p>{quickInsert && <span className="text-[10px] font-bold tracking-wide text-emerald-600 dark:text-emerald-400">ATIVO</span>}</div></div><button type="button" role="switch" aria-checked={quickInsert} onClick={() => { const enabling = !quickInsert; setQuickInsert(enabling); if (enabling) { setOperation("somar"); setDrafts((old) => old.map((d) => ({ ...d, mode: "somar" }))); } setQuery(""); setError(""); setMessage(""); }} aria-label="Ativar inserção rápida por código de barras" className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 ${quickInsert ? "bg-emerald-600" : "bg-muted"}`}><span className={`pointer-events-none absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-md ring-1 ring-black/10 transition-all duration-200 ${quickInsert ? "left-[22px]" : "left-0.5"}`} /></button></div><div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-secondary/30 p-3"><div><p className="text-sm md:text-base font-semibold text-heading">Planilha de importação</p><p className="text-xs md:text-sm text-muted-foreground">Modelo vazio com as colunas CÓDIGO e QUANTIDADE.</p></div><button type="button" onClick={downloadImportTemplate} className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm md:text-base font-bold text-primary-foreground"><Download className="h-4 w-4"/>Baixar planilha modelo</button></div><label htmlFor="stock-product-search" className="mb-2 block text-sm md:text-base font-semibold text-heading">Adicionar produto</label>
+            <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-border bg-secondary/40 p-3"><div><div className="flex items-center gap-2"><p className="text-sm md:text-base font-semibold text-heading">Ação rápida</p>{quickInsert && <span className="text-[10px] font-bold tracking-wide text-emerald-600 dark:text-emerald-400">ATIVO</span>}</div></div><button type="button" role="switch" aria-checked={quickInsert} onClick={() => { const enabling = !quickInsert; setQuickInsert(enabling); if (enabling) { setOperation("somar"); setDrafts((old) => old.map((d) => ({ ...d, mode: "somar" }))); } setQuery(""); setError(""); setMessage(""); }} aria-label="Ativar inserção rápida por código de barras" className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 ${quickInsert ? "bg-emerald-600" : "bg-muted"}`}><span className={`pointer-events-none absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-md ring-1 ring-black/10 transition-all duration-200 ${quickInsert ? "left-[22px]" : "left-0.5"}`} /></button></div><div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-secondary/30 p-3"><div><p className="text-sm md:text-base font-semibold text-heading">Planilha de importação</p><p className="text-xs md:text-sm text-muted-foreground">Modelo vazio com as colunas CÓDIGO e QUANTIDADE.</p></div><button type="button" onClick={downloadImportTemplate} className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm md:text-base font-bold text-primary-foreground"><Download className="h-4 w-4"/>Baixar planilha modelo</button><label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-primary px-4 py-2.5 text-sm md:text-base font-bold text-primary">Importar planilha<input type="file" accept=".xlsx,.xls,.csv" className="sr-only" onChange={e=>{void handleSpreadsheetImport(e.target.files?.[0]??null);e.currentTarget.value="";}}/></label></div><label htmlFor="stock-product-search" className="mb-2 block text-sm md:text-base font-semibold text-heading">Adicionar produto</label>
             <div className="relative flex gap-2">
               <div className="relative min-w-0 flex-1">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
