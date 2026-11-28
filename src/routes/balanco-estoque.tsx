@@ -398,7 +398,7 @@ function BalancoEstoque() {
               <h1 className="font-display text-xl tracking-wide text-heading md:text-2xl">BALANÇO DE ESTOQUE</h1>
               
             </div>
-            <button type="button" onClick={() => { setShowForm(true); setStep(1); setDrafts([]); setReason(""); setOperation("somar"); setError(""); setMessage(""); setQuery(""); }} className="shrink-0 rounded-xl bg-primary px-5 py-3 font-bold text-primary-foreground">Novo +</button>
+            <button type="button" onClick={() => { setShowForm(true); setStep(1); setDrafts([]); setImportedSpreadsheet(false); setReason(""); setOperation("somar"); setError(""); setMessage(""); setQuery(""); }} className="shrink-0 rounded-xl bg-primary px-5 py-3 font-bold text-primary-foreground">Novo +</button>
           </div>
         )}
 
