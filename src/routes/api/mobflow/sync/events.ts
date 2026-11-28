@@ -35,8 +35,22 @@ export const Route = createFileRoute("/api/mobflow/sync/events")({
           const cursorIsValid = /^\d+$/.test(rawCursor) && BigInt(rawCursor) <= MAX_CURSOR;
           const requestedLimit = parseNonNegativeInteger(url.searchParams.get("limit"), DEFAULT_LIMIT);
           const rawCategories = url.searchParams.get("categories");
-          const allowedCategories = new Set(["receiving", "conference"]);
+          const allowedCategories = new Set(["receiving", "conference", "catalog", "promotions", "master_data"]);
           let categories: string[] | null = null;
+          const rawDeliveryMode = url.searchParams.get("deliveryMode") ?? "automatic";
+          if (rawDeliveryMode !== "automatic" && rawDeliveryMode !== "manual") {
+            return Response.json({ ok: false, error: "Modo de sincronização inválido.", code: "invalid_sync_delivery_mode" }, { status: 400 });
+          }
+          const rawEntityTypes = url.searchParams.get("entityTypes");
+          const allowedEntityTypes = new Set(["product", "promotion", "business_contact"]);
+          let entityTypes: string[] | null = null;
+          if (rawEntityTypes !== null) {
+            const requestedTypes = rawEntityTypes.split(",").filter(Boolean);
+            if (!requestedTypes.length || requestedTypes.some((type) => !allowedEntityTypes.has(type))) {
+              return Response.json({ ok: false, error: "Tipos de evento inválidos.", code: "invalid_sync_entity_types" }, { status: 400 });
+            }
+            entityTypes = [...new Set(requestedTypes)];
+          }
           if (rawCategories !== null) {
             const requestedCategories = rawCategories.split(",").filter(Boolean);
             if (!requestedCategories.length || requestedCategories.some((category) => !allowedCategories.has(category))) {
@@ -73,12 +87,14 @@ export const Route = createFileRoute("/api/mobflow/sync/events")({
                     to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
              FROM public.mobflow_sync_events
              WHERE tenant_id = $1
+               AND delivery_mode = $4
                AND sequence > $2::bigint
                AND sequence <= $3::bigint
-               AND ($4::text[] IS NULL OR category = ANY($4::text[]))
+               AND ($5::text[] IS NULL OR category = ANY($5::text[]))
+               AND ($6::text[] IS NULL OR entity_type = ANY($6::text[]))
              ORDER BY sequence ASC
-             LIMIT $5`,
-            [identity.accountId, rawCursor, highWaterMark, categories, limit + 1],
+             LIMIT $7`,
+            [identity.accountId, rawCursor, highWaterMark, rawDeliveryMode, categories, entityTypes, limit + 1],
           );
 
           const hasMore = eventsResult.rows.length > limit;
