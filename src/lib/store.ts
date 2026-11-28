@@ -181,7 +181,7 @@ export function isOfflineMode() {
           cache: "no-store",
         });
         if (!result.response.ok || result.body.ok !== true) {
-          throw new Error(String(result.body.error ?? result.body.message ?? "O Neon não confirmou a operação importada."));
+          throw new Error(String(result.body.error ?? "O Neon não confirmou a operação importada."));
         }
         if (incrementalSyncEnabled()) {
           void syncNow().catch((error) => console.warn("[MobFlow Sync] Atualização após lote importado adiada:", error));
@@ -649,7 +649,7 @@ function isDesktopTransportUnavailable(response?: Response): boolean {
   return response.headers.get("x-mobflow-local-proxy-error") === "1";
 }
 
-function enqueueDomainCommand(domain: "sales" | "cash" | "stock" | "receivables", payload: Record<string, unknown>, options?: { requireOnline?: boolean }): boolean {
+function enqueueDomainCommand(domain: "sales" | "cash" | "stock" | "receivables", payload: Record<string, unknown>, options?: { requireOnline?: boolean | undefined }): boolean {
   if (typeof window === "undefined") return false;
 
   if (isDesktopRuntime()) {
