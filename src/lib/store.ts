@@ -1152,10 +1152,32 @@ function set(next: Partial<State>, options: { persist?: boolean } = {}) {
 }
 
 export async function applyIncrementalEvents(events: import("@/lib/sync-outbox").SyncEvent[]) {
+  const changedContacts = events.filter((event) =>
+    event.category === "master_data" && event.entity_type === "business_contact" &&
+    event.payload?.["privateDetailsAvailable"] === true && event.payload?.["operation"] !== "delete"
+  );
+  const refreshedContacts = await Promise.all(changedContacts.map(async (event) => {
+    const result = await callMobFlowApi("/api/mobflow/private-data?kind=contact&id=" + encodeURIComponent(event.entity_id));
+    if (!result.response.ok || result.body.ok !== true || !result.body.record) {
+      throw new Error("Não foi possível atualizar um cliente ou fornecedor no dispositivo.");
+    }
+    const contact = result.body.record as BusinessContact;
+    if (contact.id !== event.entity_id || (contact.type !== "Cliente" && contact.type !== "Fornecedor") || !contact.name?.trim()) {
+      throw new Error("O Neon retornou um cadastro inválido; o cursor de contatos não será avançado.");
+    }
+    return contact;
+  }));
   const next = applySyncEventsToState(state, events);
+  if (refreshedContacts.length) {
+    const contacts = [...(next.contacts ?? [])];
+    for (const contact of refreshedContacts) {
+      const index = contacts.findIndex((item) => item.id === contact.id);
+      if (index < 0) contacts.unshift(contact);
+      else contacts[index] = contact;
+    }
+    next.contacts = contacts;
+  }
   state = next;
-  // Contact records are private master data: automatic event delivery only signals
-  // that something changed. Full contact details are fetched only by the manual button.
   if (events.some((event) => event.category === "settings" && event.entity_type === "company_settings")) {
     const privateData = await loadPrivateData([]);
     state = { ...state, settings: { ...state.settings, ...privateData.settings } };
@@ -1201,6 +1223,45 @@ export async function syncNewContacts(): Promise<number> {
     listeners.forEach((listener) => listener());
   }
   return additions.length;
+}
+
+/**
+ * Synchronize catalog metadata through independent manual-event cursors.
+ * The full projections are downloaded only once per tenant as a safe bootstrap;
+ * subsequent runs apply only changed records and tombstones.
+ */
+export async function syncManualDomains(): Promise<{ products: number; promotions: number; contacts: number }> {
+  if (!cloudReady || !cloudAccountId) await hydrateStore();
+  const tenantId = cloudAccountId;
+  if (!tenantId || !cloudReady) throw new Error("Não foi possível validar a empresa para sincronizar cadastros.");
+
+  const catalogCursor = await syncOutbox.getCursor(tenantId, "catalog");
+  const promotionsCursor = await syncOutbox.getCursor(tenantId, "promotions");
+  const contactsCursor = await syncOutbox.getCursor(tenantId, "contacts");
+
+  let products = 0, promotions = 0, contacts = 0;
+  if (catalogCursor === "0") products = await actions.refreshCatalog();
+  if (promotionsCursor === "0") {
+    await actions.loadPromotions();
+    promotions = state.promotions.length;
+  }
+  if (contactsCursor === "0") contacts = await syncNewContacts();
+
+  const [catalogPull, promotionPull, contactPull] = await Promise.all([
+    pullSyncEvents(syncOutbox, tenantId, applyIncrementalEvents, fetch, 10, "catalog", ["catalog"], {
+      deliveryMode: "manual", entityTypes: ["product"],
+    }),
+    pullSyncEvents(syncOutbox, tenantId, applyIncrementalEvents, fetch, 10, "promotions", ["promotions"], {
+      deliveryMode: "manual", entityTypes: ["promotion"],
+    }),
+    pullSyncEvents(syncOutbox, tenantId, applyIncrementalEvents, fetch, 10, "contacts", ["master_data"], {
+      deliveryMode: "manual", entityTypes: ["business_contact"],
+    }),
+  ]);
+  products += catalogPull.applied;
+  promotions += promotionPull.applied;
+  contacts += contactPull.applied;
+  return { products, promotions, contacts };
 }
 
 async function performSyncNow(options: { retryFailed?: boolean } = {}) {
