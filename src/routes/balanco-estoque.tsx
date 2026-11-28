@@ -117,7 +117,7 @@ function BalancoEstoque() {
     setSaving(true);
     setError("");
     await new Promise((resolve) => window.setTimeout(resolve, 2000));
-    const result = actions.applyStockAdjustmentBatch({ reason: reason.trim(), items: payload });
+    const result = actions.applyStockAdjustmentBatch({ reason: reason.trim(), items: payload, requireOnline: importedSpreadsheet });
     if (!result) { setSaving(false); setError("Não foi possível registrar o balanço. Confira os produtos e tente novamente."); return; }
     try {
       await confirmLastDomainCommand();
