@@ -217,7 +217,10 @@ export class SyncOutbox {
     const metaStore = transaction.objectStore(META);
     metaStore.delete(`cursor:${tenantId}`);
     metaStore.delete(`cursor:${tenantId}:receiving-conference`);
-    for (const scope of ["catalog", "promotions", "contacts"]) metaStore.delete(`cursor:${tenantId}:${scope}`);
+    for (const scope of ["catalog", "promotions", "contacts"]) {
+      metaStore.delete(`cursor:${tenantId}:${scope}`);
+      metaStore.delete(`bootstrap:${tenantId}:${scope}`);
+    }
     await transactionDone(transaction);
   }
 
@@ -238,6 +241,23 @@ export class SyncOutbox {
     const key = scope === "global" ? `cursor:${tenantId}` : `cursor:${tenantId}:${scope}`;
     const current = await requestValue(store.get(key)) as MetaRecord | undefined;
     if (BigInt(cursor) > BigInt(current?.value ?? "0")) store.put({ key, value: cursor } satisfies MetaRecord);
+    await transactionDone(transaction);
+  }
+
+  async isBootstrapped(tenantId: string, scope: "catalog" | "promotions" | "contacts"): Promise<boolean> {
+    const db = await this.db();
+    const transaction = db.transaction(META, "readonly");
+    const key = `bootstrap:${tenantId}:${scope}`;
+    const record = await requestValue(transaction.objectStore(META).get(key)) as MetaRecord | undefined;
+    await transactionDone(transaction);
+    return record?.value === "1";
+  }
+
+  async markBootstrapped(tenantId: string, scope: "catalog" | "promotions" | "contacts"): Promise<void> {
+    const db = await this.db();
+    const transaction = db.transaction(META, "readwrite");
+    const key = `bootstrap:${tenantId}:${scope}`;
+    transaction.objectStore(META).put({ key, value: "1" } satisfies MetaRecord);
     await transactionDone(transaction);
   }
 
