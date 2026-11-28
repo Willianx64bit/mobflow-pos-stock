@@ -77,8 +77,17 @@ async function getProducts(request:Request){
  const u=new URL(request.url),raw=u.searchParams.get("limit")??"50";
  if(!/^\d+$/.test(raw)||Number(raw)<1)return Response.json({ok:false,error:"Limite inválido.",code:"invalid_product_query"},{status:400});
  const limit=Math.min(Number(raw),100),cursor=u.searchParams.get("cursor"),q=(u.searchParams.get("q")??"").trim().slice(0,100),active=u.searchParams.get("active"),projection=u.searchParams.get("projection"),lowParam=u.searchParams.get("low");
+ let codes:string[]|null=null;
+ const rawCodes=u.searchParams.get("codes");
+ if(rawCodes!==null){
+  try{
+   const parsed=JSON.parse(rawCodes);
+   if(!Array.isArray(parsed)||parsed.length<1||parsed.length>100||parsed.some((value)=>typeof value!=="string"||!value.trim()||value.trim().length>80))fail("Lista de códigos inválida.",400,"invalid_product_query");
+   codes=Array.from(new Set(parsed.map((value:string)=>value.trim())));
+  }catch(error){if(error instanceof ProductApiError)throw error;fail("Lista de códigos inválida.",400,"invalid_product_query");}
+ }
  const liveOnly=projection==="live",summaryOnly=projection==="summary",low=lowParam==="true";
- if(cursor&&cursor.length>160||active!==null&&active!=="true"&&active!=="false"&&active!=="all"||projection!==null&&!liveOnly&&!summaryOnly||lowParam!==null&&lowParam!=="true"&&lowParam!=="false")return Response.json({ok:false,error:"Filtro inválido.",code:"invalid_product_query"},{status:400});
+ if(cursor&&cursor.length>160||active!==null&&active!=="true"&&active!=="false"&&active!=="all"||projection!==null&&!liveOnly&&!summaryOnly||lowParam!==null&&lowParam!=="true"&&lowParam!=="false"||(codes&&(liveOnly||summaryOnly)))return Response.json({ok:false,error:"Filtro inválido.",code:"invalid_product_query"},{status:400});
  let tx:any=null;
  try{
   tx=await beginAuthenticatedTransaction(request);const c=tx.client;await ready(c);
@@ -105,8 +114,9 @@ async function getProducts(request:Request){
       "AND ($3::text='' OR p.code ILIKE '%'||$3||'%' OR p.name ILIKE '%'||$3||'%' OR p.reference ILIKE '%'||$3||'%' OR EXISTS(SELECT 1 FROM public.product_barcodes bx WHERE bx.tenant_id=p.tenant_id AND bx.product_id=p.id AND bx.barcode ILIKE '%'||$3||'%')) "+
       "AND ($4::text IS NULL OR (p.name,p.id)>(SELECT cp.name,cp.id FROM public.products cp WHERE cp.tenant_id=p.tenant_id AND cp.id=$4)) "+
       "AND ($5::boolean=false OR p.stock<=p.min_stock) "+
-      "GROUP BY p.tenant_id,p.id ORDER BY p.name,p.id LIMIT $6",
-      [tx.identity.accountId,active??"true",q,cursor,low,limit+1]);
+      "AND ($6::text[] IS NULL OR p.code=ANY($6::text[])) "+
+      "GROUP BY p.tenant_id,p.id ORDER BY p.name,p.id LIMIT $7",
+      [tx.identity.accountId,active??"true",q,cursor,low,codes,limit+1]);
   const more=result.rows.length>limit,rows=result.rows.slice(0,limit);
   await releaseTransaction(c,true);tx=null;
   return Response.json({ok:true,products:liveOnly?rows.map((r:any)=>({id:r.id,price:Number(r.price),stock:Number(r.stock)})):rows.map(mapProduct),nextCursor:more?rows[rows.length-1].id:null,hasMore:more});
