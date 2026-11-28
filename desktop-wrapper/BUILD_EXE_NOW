@@ -1,2 +1,3 @@
 Build EXE with corrected accent-insensitive inventory search - 2026-11-27
 Spreadsheet import for stock operations verified; rebuild Windows installer on 2026-11-28.
+Rebuild after updating product API batch lookup test expectations - 2026-11-28.
