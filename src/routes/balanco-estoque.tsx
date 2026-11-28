@@ -135,6 +135,7 @@ function BalancoEstoque() {
     setShowForm(false);
     setStep(1);
     setEditingProductId(null);
+    setImportedSpreadsheet(false);
   };
 
 
@@ -143,7 +144,7 @@ function BalancoEstoque() {
     worksheet["!cols"] = [{ wch: 20 }, { wch: 18 }];
     worksheet["!ref"] = "A1:B1000";
     for (let row = 2; row <= 1000; row++) {
-      worksheet[`A${row}`] = { t: "n", z: "0" };
+      worksheet[`A${row}`] = { t: "s", v: "", z: "@" };
       worksheet[`B${row}`] = { t: "n", z: "0.###" };
     }
     const workbook = XLSX.utils.book_new();
