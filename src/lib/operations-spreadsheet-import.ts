@@ -4,7 +4,7 @@ type ImportProduct = { id: string; code: string; unit?: string | null; stock?: n
 type ImportRow = { productId: string; quantity: number };
 async function lookupProductsByCodes(codes: string[]): Promise<ImportProduct[]> {
   const batches: string[][] = [];
-  for (let index = 0; index < codes.length; index += 100) batches.push(codes.slice(index, index + 250));
+  for (let index = 0; index < codes.length; index += 100) batches.push(codes.slice(index, index + 100));
   const results: ImportProduct[] = [];
   for (let index = 0; index < batches.length; index += 4) {
     const pages = await Promise.all(batches.slice(index, index + 4).map(async (batch) => {
@@ -50,7 +50,7 @@ export async function parseOperationsSpreadsheet(
   const rows = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[sheetName], { header: 1, defval: "", raw: false });
   if (!rows.length) throw new Error("A planilha está vazia.");
 
-  const normalize = (value: unknown) => String(value ?? "").trim().normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLocaleLowerCase();
+  const normalize = (value: unknown) => String(value ?? "").trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase();
   const headerIndex = rows.findIndex((row) => {
     const headers = row.map(normalize);
     return headers.includes("codigo") && headers.includes("quantidade");
@@ -80,7 +80,7 @@ export async function parseOperationsSpreadsheet(
     const product = byCode.get(code);
     if (!product) { issues.push(`linha ${rowNumber}: código não encontrado (${code})`); continue; }
     if (existing.has(product.id)) { issues.push(`linha ${rowNumber}: produto já está no lote (${code})`); continue; }
-    const quantity = Number(rawQuantity.replace(/\\s/g, "").replace(",", "."));
+    const quantity = Number(rawQuantity.replace(/\s/g, "").replace(",", "."));
     if (!Number.isFinite(quantity) || quantity < 0 || (mode !== "definir" && quantity === 0)) {
       issues.push(`linha ${rowNumber}: quantidade inválida (${rawQuantity})`); continue;
     }
