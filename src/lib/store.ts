@@ -1247,17 +1247,16 @@ export async function syncManualDomains(): Promise<{ products: number; promotion
   }
   if (contactsCursor === "0") contacts = await syncNewContacts();
 
-  const [catalogPull, promotionPull, contactPull] = await Promise.all([
-    pullSyncEvents(syncOutbox, tenantId, applyIncrementalEvents, fetch, 10, "catalog", ["catalog"], {
-      deliveryMode: "manual", entityTypes: ["product"],
-    }),
-    pullSyncEvents(syncOutbox, tenantId, applyIncrementalEvents, fetch, 10, "promotions", ["promotions"], {
-      deliveryMode: "manual", entityTypes: ["promotion"],
-    }),
-    pullSyncEvents(syncOutbox, tenantId, applyIncrementalEvents, fetch, 10, "contacts", ["master_data"], {
-      deliveryMode: "manual", entityTypes: ["business_contact"],
-    }),
-  ]);
+  // Apply streams sequentially so each domain merges against the latest state.
+  const catalogPull = await pullSyncEvents(syncOutbox, tenantId, applyIncrementalEvents, fetch, 10, "catalog", ["catalog"], {
+    deliveryMode: "manual", entityTypes: ["product"],
+  });
+  const promotionPull = await pullSyncEvents(syncOutbox, tenantId, applyIncrementalEvents, fetch, 10, "promotions", ["promotions"], {
+    deliveryMode: "manual", entityTypes: ["promotion"],
+  });
+  const contactPull = await pullSyncEvents(syncOutbox, tenantId, applyIncrementalEvents, fetch, 10, "contacts", ["master_data"], {
+    deliveryMode: "manual", entityTypes: ["business_contact"],
+  });
   products += catalogPull.applied;
   promotions += promotionPull.applied;
   contacts += contactPull.applied;
