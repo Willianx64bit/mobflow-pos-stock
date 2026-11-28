@@ -118,7 +118,7 @@ describe("MobFlow two-way incremental synchronization", () => {
     }, transport);
 
     expect(transport).toHaveBeenCalledWith(
-      "/api/mobflow/sync/events?cursor=40&limit=100",
+      "/api/mobflow/sync/events?cursor=40&limit=100&deliveryMode=automatic",
       expect.objectContaining({ method: "GET" }),
     );
     expect(local.sales).toHaveLength(1);
