@@ -178,8 +178,8 @@ export function applySyncEventsToState(current: State, events: SyncEvent[]): Sta
 
     if (event.category === "master_data" && event.entity_type === "business_contact") {
       // Contact details never travel in the event stream; fetch them by ID via private-data.
-      if (payload["privateDetailsAvailable"] === true) continue;
       if (payload["operation"] === "delete") { next.contacts = next.contacts.filter((item) => item.id !== event.entity_id); continue; }
+      if (payload["privateDetailsAvailable"] === true) continue;
       const metadata = record(payload["metadata"]);
       const existing = next.contacts.find((item) => item.id === event.entity_id);
       const contactType = metadata?.["type"];
