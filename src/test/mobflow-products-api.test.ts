@@ -48,7 +48,7 @@ describe("Neon product catalog API",()=>{
   expect(await response.json()).toMatchObject({ok:true,products:[{id:"p1"}],hasMore:true,nextCursor:expectedNext});
   const [sql,params]=client.query.mock.calls[1] ?? [];
   expect(String(sql)).toContain("(p.created_at,p.id)>($4::timestamptz,$5::text)");
-  expect(String(sql)).toContain("ORDER BY p.created_at,p.id LIMIT $7");
+  expect(String(sql)).toContain("ORDER BY p.created_at,p.id LIMIT $8");
   expect(params).toEqual([TENANT,null,"","2026-11-08T10:00:00.000Z","p0","",2]);
  });
  it("resolves legacy product-ID cursors from interrupted older syncs",async()=>{
