@@ -511,7 +511,7 @@ async function restoreOutboxBackup(tenantId: string) {
   writeOutboxBackup(remaining);
 }
 
-function enqueueDomainCommand(domain: "sales" | "cash" | "stock", payload: Record<string, unknown>, options?: { requireOnline?: boolean }): boolean {
+function enqueueDomainCommand(domain: "sales" | "cash" | "stock", payload: Record<string, unknown>, options?: { requireOnline?: boolean | undefined }): boolean {
   if (typeof window === "undefined") return false;
   if (options?.requireOnline) {
     const tenantId = cloudAccountId ?? localStorage.getItem(OWNER_KEY);
@@ -525,19 +525,13 @@ function enqueueDomainCommand(domain: "sales" | "cash" | "stock", payload: Recor
         if (!session.response.ok || session.body.ok !== true || session.body.accountId !== tenantId) {
           throw new Error("A importação exige uma conexão ativa e uma sessão válida no Neon. Nenhuma operação foi colocada na fila offline.");
         }
-        if (isDesktopRuntime()) {
-          cloudReady = true;
-          cloudAccountId = tenantId;
-          sessionStorage.removeItem("mobflow-desktop-offline");
-          window.dispatchEvent(new Event("mobflow-offline-state-changed"));
-        }
         const result = await callMobFlowApi(command.endpoint, {
           method: "POST",
           body: JSON.stringify(stablePayload),
           cache: "no-store",
         });
         if (!result.response.ok || result.body.ok !== true) {
-          throw new Error(String(result.body.error ?? result.body.message ?? "O Neon não confirmou a operação importada."));
+          throw new Error(String(result.body.error ?? "O Neon não confirmou a operação importada."));
         }
         if (incrementalSyncEnabled()) {
           void syncNow().catch((error) => console.warn("[MobFlow Sync] Atualização após lote importado adiada:", error));
