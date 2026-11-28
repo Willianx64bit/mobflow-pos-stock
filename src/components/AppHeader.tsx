@@ -1,5 +1,5 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { actions, useStore, syncNow, syncNewContacts } from "@/lib/store";
+import { actions, useStore, syncNow, syncManualDomains } from "@/lib/store";
 import { mobflowAuthClient } from "@/lib/auth-client";
 import { hydrateStore } from "@/lib/store";
 import { LoginScreen } from "@/components/LoginScreen";
@@ -97,18 +97,13 @@ export function AppHeader({ showCompanyBar = false }: { showCompanyBar?: boolean
     setSyncing(true);
     setSyncMessage("");
     try {
-      // Product catalog and promotions are intentionally fetched only by this manual action.
-      await actions.refreshCatalog();
-      await actions.loadPromotions();
       const result = await syncNow({ retryFailed: true }) as Awaited<ReturnType<typeof syncNow>> & { reconciliationRequired?: boolean; reconciliationReason?: string };
-      // Contacts are deliberately excluded from background/realtime pulls.
-      // Fetch only newly registered customer/supplier IDs when the user taps this button.
-      const newContacts = await syncNewContacts();
+      const manualDomains = await syncManualDomains();
       const pendingCount = Math.max(0, result.pending) + Math.max(0, result.failed) + (result.reconciliationRequired ? 1 : 0);
       setSyncMessage(result.reconciliationRequired
         ? `Verificação necessária: ${result.reconciliationReason ?? "há um evento que o sincronizador ainda não reconhece."}`
-        : newContacts > 0
-          ? `${newContacts} novo(s) cliente(s)/fornecedor(es) sincronizado(s)`
+        : (manualDomains.products + manualDomains.promotions + manualDomains.contacts) > 0
+          ? "Cadastros atualizados"
           : pendingCount === 1 ? "1 pendente" : `${pendingCount} pendentes`);
     } catch {
       setSyncMessage("Sincronização não concluída");
