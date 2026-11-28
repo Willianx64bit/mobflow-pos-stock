@@ -40,6 +40,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
   const [quantityMode, setQuantityMode] = useState<QuantityMode>("any");
   const [quantityValue, setQuantityValue] = useState("0");
   const [loading, setLoading] = useState(false);
+  const [loadingMode, setLoadingMode] = useState<"filters" | "all" | null>(null);
   const [error, setError] = useState("");
   const [hasApplied, setHasApplied] = useState(false);
   const [allProductsLoaded, setAllProductsLoaded] = useState(false);
@@ -76,6 +77,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
   const applyFilters = async () => {
     if (!hasFilter || loading) return;
     setLoading(true);
+    setLoadingMode("filters");
     setError("");
     setHasApplied(false);
     setAllProductsLoaded(false);
@@ -84,7 +86,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
       const found: Product[] = [];
       let cursor: string | null = null;
       do {
-        const page = await actions.loadStockCatalogPage(search.trim(), cursor, false, 100);
+        const page = await actions.loadStockCatalogPage(search.trim(), cursor, false, 100, true);
         found.push(...page.products);
         cursor = page.hasMore ? page.nextCursor : null;
         if (page.hasMore && !cursor) throw new Error("A consulta retornou uma paginação inválida.");
@@ -96,18 +98,27 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
       setError(cause instanceof Error ? cause.message : "Não foi possível buscar os produtos na Neon.");
     } finally {
       setLoading(false);
+      setLoadingMode(null);
     }
   };
 
   const loadAllProducts = async () => {
     if (loading || !window.confirm("Exportar todos os produtos pode demorar dependendo do tamanho do catálogo. Deseja continuar?")) return;
     setLoading(true);
+    setLoadingMode("all");
     setError("");
     setHasApplied(false);
     setAllProductsLoaded(false);
     setSelectedProducts([]);
     try {
-      const all = await actions.loadStockCatalog();
+      const all: Product[] = [];
+      let cursor: string | null = null;
+      do {
+        const page = await actions.loadStockCatalogPage("", cursor, false, 100, true);
+        all.push(...page.products);
+        cursor = page.hasMore ? page.nextCursor : null;
+        if (page.hasMore && !cursor) throw new Error("A consulta retornou uma paginação inválida.");
+      } while (cursor);
       if (!all.length) throw new Error("Nenhum produto foi retornado pelo catálogo.");
       setProducts(all);
       setSelectedProducts(all.map((product) => product.id));
@@ -118,6 +129,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
       setError(cause instanceof Error ? cause.message : "Não foi possível carregar todos os produtos da Neon.");
     } finally {
       setLoading(false);
+      setLoadingMode(null);
     }
   };
 
@@ -198,10 +210,10 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
               </div>
               <div className="flex flex-wrap gap-2">
                 <button type="button" onClick={() => void applyFilters()} disabled={!hasFilter || loading} className="rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground disabled:opacity-50">
-                  {loading && !allProductsLoaded ? "Buscando…" : "Aplicar filtros"}
+                  {loadingMode === "filters" ? "Buscando…" : "Aplicar filtros"}
                 </button>
                 <button type="button" onClick={() => void loadAllProducts()} disabled={loading} className="rounded-lg border border-border px-4 py-2.5 text-sm font-semibold text-foreground hover:bg-accent disabled:opacity-50">
-                  {loading && allProductsLoaded ? "Carregando todos…" : "Exportar todos os produtos"}
+                  {loadingMode === "all" ? "Carregando todos…" : "Exportar todos os produtos"}
                 </button>
               </div>
               <p className="text-xs text-muted-foreground">A busca na Neon só acontece ao aplicar um filtro. Exportar todos exige confirmação e pode demorar em catálogos grandes.</p>
