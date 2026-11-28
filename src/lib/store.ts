@@ -977,10 +977,17 @@ export async function hydrateStore() {
 
       const remoteState = stateResult.body.state;
       if (typeof stateResult.body.syncCursor === "string") {
-        await syncOutbox.setCursor(accountId, stateResult.body.syncCursor);
-        const receivingCursor = await syncOutbox.getCursor(accountId, "receiving-conference");
-        if (receivingCursor === "0") {
-          await syncOutbox.setCursor(accountId, stateResult.body.syncCursor, "receiving-conference");
+        // The state snapshot and this cursor are returned by the same Neon read.
+        // Seed each independent stream at that snapshot boundary only when it has
+        // never been initialized. Events committed after the snapshot remain > cursor
+        // and are delivered on the next pull; historical events are not replayed.
+        const snapshotCursor = stateResult.body.syncCursor;
+        await syncOutbox.setCursor(accountId, snapshotCursor);
+        for (const scope of ["receiving-conference", "catalog", "promotions", "contacts"] as const) {
+          const currentCursor = await syncOutbox.getCursor(accountId, scope);
+          if (currentCursor === "0") {
+            await syncOutbox.setCursor(accountId, snapshotCursor, scope);
+          }
         }
       }
       if (remoteState && typeof remoteState === "object") {
@@ -1230,37 +1237,19 @@ export async function syncNewContacts(): Promise<number> {
 }
 
 /**
- * Synchronize catalog metadata through independent manual-event cursors.
- * The full projections are downloaded only once per tenant as a safe bootstrap;
- * subsequent runs apply only changed records and tombstones.
+ * Pull only changes committed after the tenant snapshot was hydrated.
+ * Each stream cursor is initialized from the snapshot's high-water mark during
+ * hydrateStore, so a new browser never needs a full catalog/promotion/contact
+ * download just because its IndexedDB bootstrap markers are absent.
  */
 export async function syncManualDomains(): Promise<{ products: number; promotions: number; contacts: number }> {
   if (!cloudReady || !cloudAccountId) await hydrateStore();
   const tenantId = cloudAccountId;
   if (!tenantId || !cloudReady) throw new Error("Não foi possível validar a empresa para sincronizar cadastros.");
 
-  const [catalogBootstrapped, promotionsBootstrapped, contactsBootstrapped] = await Promise.all([
-    syncOutbox.isBootstrapped(tenantId, "catalog"),
-    syncOutbox.isBootstrapped(tenantId, "promotions"),
-    syncOutbox.isBootstrapped(tenantId, "contacts"),
-  ]);
-
-  let products = 0, promotions = 0, contacts = 0;
-  if (!catalogBootstrapped) {
-    products = await actions.refreshCatalog();
-    await syncOutbox.markBootstrapped(tenantId, "catalog");
-  }
-  if (!promotionsBootstrapped) {
-    await actions.loadPromotions();
-    promotions = state.promotions.length;
-    await syncOutbox.markBootstrapped(tenantId, "promotions");
-  }
-  if (!contactsBootstrapped) {
-    contacts = await syncNewContacts();
-    await syncOutbox.markBootstrapped(tenantId, "contacts");
-  }
-
-  // Apply streams sequentially so each domain merges against the latest state.
+  // Keep streams sequential: every event is merged against the latest local state.
+  // The server-side cursor is scoped by delivery mode + entity type, preserving
+  // create/update/delete events without replaying unrelated historical records.
   const catalogPull = await pullSyncEvents(syncOutbox, tenantId, applyIncrementalEvents, fetch, 10, "catalog", ["catalog"], {
     deliveryMode: "manual", entityTypes: ["product"],
   });
@@ -1270,10 +1259,11 @@ export async function syncManualDomains(): Promise<{ products: number; promotion
   const contactPull = await pullSyncEvents(syncOutbox, tenantId, applyIncrementalEvents, fetch, 10, "contacts", ["master_data"], {
     deliveryMode: "manual", entityTypes: ["business_contact"],
   });
-  products += catalogPull.applied;
-  promotions += promotionPull.applied;
-  contacts += contactPull.applied;
-  return { products, promotions, contacts };
+  return {
+    products: catalogPull.applied,
+    promotions: promotionPull.applied,
+    contacts: contactPull.applied,
+  };
 }
 
 async function performSyncNow(options: { retryFailed?: boolean } = {}) {
