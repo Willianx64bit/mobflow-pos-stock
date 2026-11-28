@@ -728,10 +728,11 @@ const mapCatalogSearchProduct = (raw: Record<string, unknown>): Product => ({
   photo: typeof raw["photoObjectKey"] === "string" ? `/api/mobflow/product-photo?productId=${encodeURIComponent(String(raw["id"]))}` : undefined,
 });
 
-export async function loadStockCatalogPage(query = "", cursor: string | null = null, onlyLow = false, limit = 50): Promise<StockCatalogPage> {
+export async function loadStockCatalogPage(query = "", cursor: string | null = null, onlyLow = false, limit = 50, requireNeon = false): Promise<StockCatalogPage> {
   const term = query.trim();
   if (import.meta.env["VITE_MOBFLOW_CATALOG_READ_PROVIDER"] !== "neon" ||
       (typeof navigator !== "undefined" && !navigator.onLine)) {
+    if (requireNeon) throw new Error("A exportação exige conexão com a Neon. Conecte-se à internet e tente novamente.");
     const local = [...(state.products ?? [])]
       .filter((p) => (!onlyLow || p.stock <= p.minStock) &&
         (!term || norm(p.name).includes(norm(term)) || p.code.includes(term) || (p.barcodes ?? []).some((code) => code.includes(term)) || norm(p.category).includes(norm(term))))
@@ -753,7 +754,11 @@ export async function loadStockCatalogPage(query = "", cursor: string | null = n
         hasMore: body.hasMore === true,
       };
     }
-  } catch {}
+    if (requireNeon) throw new Error(String(body.error ?? "A Neon não conseguiu retornar os produtos."));
+  } catch (error) {
+    if (requireNeon) throw error instanceof Error ? error : new Error("Falha ao consultar o catálogo na Neon.");
+  }
+  if (requireNeon) throw new Error("Não foi possível consultar o catálogo na Neon.");
   const fallback = [...(state.products ?? [])]
     .filter((p) => (!onlyLow || p.stock <= p.minStock) &&
       (!term || norm(p.name).includes(norm(term)) || p.code.includes(term) || (p.barcodes ?? []).some((code) => code.includes(term)) || norm(p.category).includes(norm(term))))
