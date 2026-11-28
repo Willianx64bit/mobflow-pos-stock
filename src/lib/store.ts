@@ -1239,17 +1239,26 @@ export async function syncManualDomains(): Promise<{ products: number; promotion
   const tenantId = cloudAccountId;
   if (!tenantId || !cloudReady) throw new Error("Não foi possível validar a empresa para sincronizar cadastros.");
 
-  const catalogCursor = await syncOutbox.getCursor(tenantId, "catalog");
-  const promotionsCursor = await syncOutbox.getCursor(tenantId, "promotions");
-  const contactsCursor = await syncOutbox.getCursor(tenantId, "contacts");
+  const [catalogBootstrapped, promotionsBootstrapped, contactsBootstrapped] = await Promise.all([
+    syncOutbox.isBootstrapped(tenantId, "catalog"),
+    syncOutbox.isBootstrapped(tenantId, "promotions"),
+    syncOutbox.isBootstrapped(tenantId, "contacts"),
+  ]);
 
   let products = 0, promotions = 0, contacts = 0;
-  if (catalogCursor === "0") products = await actions.refreshCatalog();
-  if (promotionsCursor === "0") {
+  if (!catalogBootstrapped) {
+    products = await actions.refreshCatalog();
+    await syncOutbox.markBootstrapped(tenantId, "catalog");
+  }
+  if (!promotionsBootstrapped) {
     await actions.loadPromotions();
     promotions = state.promotions.length;
+    await syncOutbox.markBootstrapped(tenantId, "promotions");
   }
-  if (contactsCursor === "0") contacts = await syncNewContacts();
+  if (!contactsBootstrapped) {
+    contacts = await syncNewContacts();
+    await syncOutbox.markBootstrapped(tenantId, "contacts");
+  }
 
   // Apply streams sequentially so each domain merges against the latest state.
   const catalogPull = await pullSyncEvents(syncOutbox, tenantId, applyIncrementalEvents, fetch, 10, "catalog", ["catalog"], {
