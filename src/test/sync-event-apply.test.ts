@@ -16,14 +16,14 @@ const event = (input: Partial<SyncEvent> & Pick<SyncEvent, "category" | "entity_
 });
 
 describe("MobFlow incremental event projection", () => {
-  it("does not apply manual product catalog changes during an automatic event pull", () => {
+  it("applies manual product catalog changes when their scoped stream delivers them", () => {
     const catalogEvent = event({
       category: "catalog", entity_type: "product", entity_id: "p2",
       payload: { operation: "upsert", product: { id: "p2", code: "SKU-2", name: "Feijão", unit: "un", price: 8, cost: 5, minStock: 2, version: 1 } },
     });
     const next = applySyncEventsToState(state, [catalogEvent]);
-    expect(next.products).toHaveLength(1);
-    expect(next.products[0]?.id).toBe("p1");
+    expect(next.products).toHaveLength(2);
+    expect(next.products.find((product) => product.id === "p2")).toMatchObject({ id: "p2", name: "Feijão", price: 8 });
   });
 
   it("receives a newly saved note from an automatic realtime event", () => {
