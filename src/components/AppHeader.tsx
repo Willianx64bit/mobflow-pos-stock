@@ -1,5 +1,5 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { actions, useStore, syncNow, syncNewContacts, isOfflineMode } from "@/lib/store";
+import { actions, useStore, syncNow, syncManualDomains, isOfflineMode } from "@/lib/store";
 import { mobflowAuthClient } from "@/lib/auth-client";
 import { hydrateStore } from "@/lib/store";
 import { LoginScreen } from "@/components/LoginScreen";
@@ -115,17 +115,13 @@ export function AppHeader({ showCompanyBar = false }: { showCompanyBar?: boolean
       // Flush business transactions first. A catalog/promotions refresh failure
       // must never prevent the 13 (or more) durable commands from being sent.
       const result = await syncNow({ retryFailed: true }) as Awaited<ReturnType<typeof syncNow>> & { reconciliationRequired?: boolean; reconciliationReason?: string };
-      const refreshWarnings: string[] = [];
-      try { await actions.refreshCatalog(); } catch { refreshWarnings.push("catálogo"); }
-      try { await actions.loadPromotions(); } catch { refreshWarnings.push("promoções"); }
-      // Contacts are deliberately excluded from background/realtime pulls.
-      const newContacts = await syncNewContacts().catch(() => 0);
+      const manualChanges = await syncManualDomains();
       const parts: string[] = [];
       if (result.sent > 0) parts.push(`${result.sent} operação(ões) confirmada(s)`);
       if (result.pending > 0) parts.push(`${result.pending} pendente(s)`);
       if (result.failed > 0) parts.push(`${result.failed} com erro`);
-      if (newContacts > 0) parts.push(`${newContacts} contato(s) atualizado(s)`);
-      if (refreshWarnings.length) parts.push(`falha ao atualizar ${refreshWarnings.join(" e ")}`);
+      const updatedCatalogs = manualChanges.products + manualChanges.promotions + manualChanges.contacts;
+      if (updatedCatalogs > 0) parts.push(`${updatedCatalogs} alteração(ões) de cadastro recebida(s)`);
       if (result.reconciliationRequired) parts.push(result.reconciliationReason ? `verificação necessária: ${result.reconciliationReason}` : "reconciliação necessária");
       if (result.lastError) parts.push(result.lastError);
       setSyncMessage(parts.join(" · ") || "Tudo sincronizado");
