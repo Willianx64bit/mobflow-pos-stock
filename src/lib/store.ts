@@ -1382,6 +1382,17 @@ export function syncNow(options: { retryFailed?: boolean } = {}) {
   return shared;
 }
 
+export function cacheImportedProducts(importedProducts: Product[]): void {
+  load();
+  if (!importedProducts.length) return;
+  const byId = new Map(state.products.map((product) => [product.id, product]));
+  for (const imported of importedProducts) {
+    const previous = byId.get(imported.id);
+    byId.set(imported.id, { ...previous, ...imported, photo: imported.photo ?? previous?.photo });
+  }
+  set({ products: Array.from(byId.values()) }, { persist: false });
+}
+
 const serverState = state;
 export function useStore<T>(sel: (s: State) => T): T {
   return useSyncExternalStore(
