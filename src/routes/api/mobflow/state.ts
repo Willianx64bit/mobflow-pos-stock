@@ -119,19 +119,6 @@ SELECT
         ) ORDER BY cm.occurred_at DESC)
         FROM public.cash_movements cm WHERE cm.tenant_id = scope.owner_id
       ), '[]'::jsonb),
-      'stockMovements', COALESCE((
-        SELECT jsonb_agg(jsonb_build_object(
-          'id', sm.id, 'operationId', sm.operation_id, 'date', sm.occurred_at,
-          'type', CASE sm.operation_type WHEN 'writeoff' THEN 'Baixa' WHEN 'transfer' THEN 'Transferência' WHEN 'entry' THEN 'Entrada' WHEN 'adjustment' THEN 'Balanço' ELSE sm.operation_type END,
-          'productId', COALESCE(sm.product_id, 'legacy-product:' || sm.id),
-          'productCode', sm.product_code, 'productName', sm.product_name, 'unit', sm.unit,
-          'quantity', sm.quantity, 'totalValue', sm.total_value,
-          'stockBefore', sm.stock_before, 'stockAfter', sm.stock_after, 'delta', sm.delta,
-          'operator', sm.operator_snapshot, 'details', sm.details,
-          'legacy', sm.source_kind <> 'live'
-        ) ORDER BY sm.occurred_at DESC, sm.id)
-        FROM public.stock_movements sm WHERE sm.tenant_id = scope.owner_id
-      ), '[]'::jsonb),
       'stockAdjustments', COALESCE((
         SELECT jsonb_agg(d.entry ORDER BY d.entry->>'date' DESC)
         FROM (
@@ -190,7 +177,7 @@ SELECT
         FROM public.promotions pr WHERE pr.tenant_id = scope.owner_id
       ), '[]'::jsonb)
     )
-  ELSE s.state END AS state,
+  ELSE s.state END - 'stockMovements' AS state,
   s.updated_at,
   COALESCE(c.last_sequence::text, '0') AS sync_cursor
 FROM scope
