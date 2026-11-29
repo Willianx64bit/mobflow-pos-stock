@@ -1,7 +1,7 @@
 name: Migration Preview validation
 on:
   push:
-    branches: [migration/neon-preparation]
+    branches: [migration/neon-preparation, fix/web-transfer-danfe-production]
   pull_request:
     branches: [main]
 jobs:
