@@ -77,22 +77,7 @@ function PDV() {
   const [productView, setProductView] = useState<"cards" | "list">("cards");
   const [flash, setFlash] = useState("");
   const [done, setDone] = useState<Sale | null>(null);
-  const [doneProgress, setDoneProgress] = useState(100);
   const [isFinalizing, setIsFinalizing] = useState(false);
-  useEffect(() => {
-    if (!done) return;
-    setDoneProgress(100);
-    const startedAt = Date.now();
-    const timer = setInterval(() => {
-      const remaining = Math.max(0, 100 - ((Date.now() - startedAt) / 10000) * 100);
-      setDoneProgress(remaining);
-      if (remaining <= 0) {
-        clearInterval(timer);
-        setDone(null);
-      }
-    }, 50);
-    return () => clearInterval(timer);
-  }, [done]);
 
   const [isConfirmingPix, setIsConfirmingPix] = useState(false);
   const [pixPayload, setPixPayload] = useState("");
@@ -272,9 +257,14 @@ function PDV() {
 
   const completeSale = async (): Promise<boolean> => {
     try {
+      // Keep the visible cart and total intact until Neon confirms the sale.
+      // Clear only the exact cart snapshot sent to checkout, preserving any
+      // newer items added while the request was in flight.
+      const checkoutCart = cart.map((item) => ({ productId: item.productId, qty: item.qty }));
       const sale = actions.checkout(payment, payment === "Dinheiro" ? recv || total : undefined, customer.trim(), cpf, discountNumber, discountType);
       if (!sale) { setFlash("Não foi possível preparar a venda. Confira o caixa e os produtos."); return false; }
       await confirmLastDomainCommand();
+      actions.clearCartIfUnchanged(checkoutCart);
       setDone(sale); setReceived(""); setQ(""); setCustomer(""); setCpf(""); setDiscountInput(""); setDiscountType("R$"); setFlash("");
       return true;
     } catch (error) {
@@ -621,9 +611,6 @@ function PDV() {
             <button onClick={() => printReceipt(done)} className="mt-5 w-full rounded-xl bg-secondary ring-1 ring-border text-secondary-foreground font-semibold py-3 hover:text-foreground">
               <ReceiptText className="inline h-4 w-4 mr-2" />Gerar comprovante
             </button>
-            <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-secondary" aria-hidden="true">
-              <div className="h-full rounded-full bg-primary transition-[width] duration-100" style={{ width: doneProgress + "%" }} />
-            </div>
             <button autoFocus onClick={() => setDone(null)} className="mt-2 w-full rounded-xl bg-primary text-primary-foreground font-bold py-3">
               Fechar <kbd className="font-mono text-[11px] opacity-70">ESC</kbd>
             </button>
