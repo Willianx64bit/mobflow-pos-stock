@@ -284,6 +284,30 @@ export function applySyncEventsToState(current: State, events: SyncEvent[]): Sta
       if (!alreadyApplied) next.products = next.products.map((item) => item.id === event.entity_id ? { ...item, stock: stockAfter } : item);
       const operationId = typeof payload["operationId"] === "string" ? payload["operationId"] : undefined;
       const quantity = number(payload["quantity"]) ?? (payload["source"] === "receiving" && deltaOnly !== null ? Math.abs(deltaOnly) : null);
+      if (!alreadyApplied && payload["operationType"] === "adjustment") {
+        const adjustmentId = operationId ?? event.event_id;
+        const item = {
+          productId: event.entity_id,
+          code: typeof payload["productCode"] === "string" ? payload["productCode"] : product.code,
+          name: typeof payload["productName"] === "string" ? payload["productName"] : product.name,
+          unit: payload["unit"] === "kg" ? "kg" as const : product.unit,
+          mode: payload["mode"] === "somar" ? "somar" as const : "definir" as const,
+          quantity: number(payload["quantity"]) ?? Math.abs(stockAfter - stockBefore),
+          previousStock: stockBefore,
+          newStock: stockAfter,
+        };
+        const existingAdjustment = next.stockAdjustments.find((entry) => entry.id === adjustmentId);
+        if (existingAdjustment) {
+          const items = existingAdjustment.items.some((entry) => entry.productId === event.entity_id)
+            ? existingAdjustment.items.map((entry) => entry.productId === event.entity_id ? item : entry)
+            : [...existingAdjustment.items, item];
+          next.stockAdjustments = next.stockAdjustments.map((entry) => entry.id === adjustmentId ? { ...entry, items } : entry);
+        } else {
+          next.stockAdjustments = [{ id: adjustmentId, date: typeof payload["occurredAt"] === "string" ? payload["occurredAt"] : event.created_at,
+            reason: typeof payload["reason"] === "string" ? payload["reason"] : "Balanço",
+            ...(typeof payload["operator"] === "string" ? { operator: payload["operator"] } : {}), items: [item] }, ...next.stockAdjustments];
+        }
+      }
       if (!alreadyApplied && quantity !== null) {
         const delta = number(payload["delta"] ?? payload["stockDelta"]) ?? stockAfter - stockBefore;
         const operationType = String(payload["operationType"] ?? payload["source"] ?? "");
