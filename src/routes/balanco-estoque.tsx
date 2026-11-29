@@ -107,10 +107,13 @@ function BalancoEstoque() {
     if (!reason.trim()) { setError("O motivo do ajuste é obrigatório."); return; }
     if (!drafts.length) { setError("Adicione pelo menos um produto ao balanço."); return; }
     const payload: { productId: string; mode: "somar" | "definir"; quantity: number }[] = [];
+    // Validate the imported batch against an indexed catalog instead of
+    // searching 30k+ products again for every spreadsheet row.
+    const productsById = new Map(products.map((product) => [product.id, product]));
     for (const draft of drafts) {
       if (!draft.quantity.trim()) { setError("Informe a quantidade ou o novo saldo de todos os produtos."); return; }
       const value = Number(draft.quantity.trim().replace(",", "."));
-      const product = products.find((p) => p.id === draft.productId);
+      const product = productsById.get(draft.productId);
       if (!product || !Number.isFinite(value) || value < 0 || (value === 0 && draft.mode === "somar")) { setError(draft.mode === "somar" && value === 0 ? "Para somar ao estoque, informe uma quantidade maior que zero." : "Confira as quantidades informadas."); return; }
       if (product.unit !== "kg" && !Number.isInteger(value)) { setError(`A quantidade de "${product.name}" precisa ser um número inteiro.`); return; }
       payload.push({ productId: draft.productId, mode: draft.mode, quantity: value });
