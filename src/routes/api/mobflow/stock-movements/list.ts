@@ -75,7 +75,7 @@ export const Route = createFileRoute("/api/mobflow/stock-movements/list")({
           const { client, identity } = transaction;
           const result = await client.query<StockMovementRow>(
             `SELECT
-              id::text AS id,
+              id AS id,
               operation_id AS "operationId",
               to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS date,
               operation_type AS type,
@@ -104,8 +104,8 @@ export const Route = createFileRoute("/api/mobflow/stock-movements/list")({
                 COALESCE(details, '') ILIKE '%' || $4 || '%')
               AND ($5::date IS NULL OR occurred_at >= $5::date)
               AND ($6::date IS NULL OR occurred_at < ($6::date + INTERVAL '1 day'))
-              AND ($7::timestamptz IS NULL OR (occurred_at, id::text) < ($7::timestamptz, $8::text))
-            ORDER BY occurred_at DESC, id::text DESC
+              AND ($7::timestamptz IS NULL OR (occurred_at, id) < ($7::timestamptz, $8::text))
+            ORDER BY occurred_at DESC, id DESC
             LIMIT $9`,
             [
               identity.accountId, operation, direction, search, fromDate, toDate,
