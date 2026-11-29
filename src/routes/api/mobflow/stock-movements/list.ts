@@ -65,7 +65,7 @@ export const Route = createFileRoute("/api/mobflow/stock-movements/list")({
           if (direction && !["in", "out", "neutral"].includes(direction)) {
             return Response.json({ ok: false, error: "Filtro de movimento inválido." }, { status: 400 });
           }
-          const validDate = (value: string | null) => value === null || /^\d{4}-\d{2}-\d{2}$/.test(value);
+          const validDate = (value: string | null) => value === null || (Number.isFinite(Date.parse(value)) && value.length <= 40);
           if (!validDate(fromDate) || !validDate(toDate) ||
               (fromDate && toDate && fromDate > toDate)) {
             return Response.json({ ok: false, error: "Período de datas inválido." }, { status: 400 });
@@ -102,8 +102,8 @@ export const Route = createFileRoute("/api/mobflow/stock-movements/list")({
                 COALESCE(product_code, '') ILIKE '%' || $4 || '%' OR
                 COALESCE(operator_snapshot, '') ILIKE '%' || $4 || '%' OR
                 COALESCE(details, '') ILIKE '%' || $4 || '%')
-              AND ($5::date IS NULL OR occurred_at >= $5::date)
-              AND ($6::date IS NULL OR occurred_at < ($6::date + INTERVAL '1 day'))
+              AND ($5::date IS NULL OR occurred_at >= $5::timestamptz)
+              AND ($6::date IS NULL OR occurred_at < $6::timestamptz)
               AND ($7::timestamptz IS NULL OR (occurred_at, id) < ($7::timestamptz, $8::text))
             ORDER BY occurred_at DESC, id DESC
             LIMIT $9`,
