@@ -19,6 +19,7 @@ export const Route = createFileRoute("/balanco-estoque")({
 function BalancoEstoque() {
   const navigate = useNavigate();
   const products = useStore((s) => s.products);
+  const productsById = useMemo(() => new Map(products.map((product) => [product.id, product])), [products]);
   const history = useStore((s) => s.stockAdjustments ?? []);
   const [query, setQuery] = useState("");
   const [quickInsert, setQuickInsert] = useState(false);
@@ -110,7 +111,7 @@ function BalancoEstoque() {
     for (const draft of drafts) {
       if (!draft.quantity.trim()) { setError("Informe a quantidade ou o novo saldo de todos os produtos."); return; }
       const value = Number(draft.quantity.trim().replace(",", "."));
-      const product = products.find((p) => p.id === draft.productId);
+      const product = productsById.get(draft.productId);
       if (!product || !Number.isFinite(value) || value < 0 || (value === 0 && draft.mode === "somar")) { setError(draft.mode === "somar" && value === 0 ? "Para somar ao estoque, informe uma quantidade maior que zero." : "Confira as quantidades informadas."); return; }
       if (product.unit !== "kg" && !Number.isInteger(value)) { setError(`A quantidade de "${product.name}" precisa ser um número inteiro.`); return; }
       payload.push({ productId: draft.productId, mode: draft.mode, quantity: value });
@@ -289,7 +290,7 @@ function BalancoEstoque() {
             {drafts.length === 0 ? null : (
               <div className="space-y-3">
                 {drafts.map((draft) => {
-                  const product = products.find((p) => p.id === draft.productId);
+                  const product = productsById.get(draft.productId);
                   if (!product) return null;
                   return (
                     <div key={draft.productId} className="flex items-center gap-3 rounded-xl border border-border bg-background px-3 py-3">
@@ -311,7 +312,7 @@ function BalancoEstoque() {
           ) : null}
           {editingProductId && (() => {
             const draft = drafts.find((d) => d.productId === editingProductId);
-            const product = products.find((p) => p.id === editingProductId);
+            const product = productsById.get(editingProductId);
             if (!draft || !product) return null;
             const raw = draft.quantity.trim();
             const value = raw ? Number(raw.replace(",", ".")) : NaN;
@@ -347,7 +348,7 @@ function BalancoEstoque() {
             <button type="button" onClick={() => {
               if (!drafts.length) { setError("Adicione pelo menos um produto ao balanço."); return; }
               for (const draft of drafts) {
-                const product = products.find((p) => p.id === draft.productId);
+                const product = productsById.get(draft.productId);
                 const value = Number(draft.quantity.trim().replace(",", "."));
                 if (!draft.quantity.trim() || !product || !Number.isFinite(value) || value < 0 || (product.unit !== "kg" && !Number.isInteger(value))) {
                   setError("Confira as quantidades de todos os produtos antes de continuar."); return;
@@ -370,7 +371,7 @@ function BalancoEstoque() {
                   <th className="px-3 py-3 text-left">Produto</th><th className="px-3 py-3 text-center">Saldo atual</th><th className="px-3 py-3 text-center">Qtd. informada</th><th className="px-3 py-3 text-center">Diferença</th><th className="px-3 py-3 text-right">Valor de custo</th>
                 </tr></thead>
                 <tbody>{drafts.map((draft) => {
-                  const product = products.find((p) => p.id === draft.productId);
+                  const product = productsById.get(draft.productId);
                   if (!product) return null;
                   const value = Number(draft.quantity.trim().replace(",", ".")) || 0;
                   const nextStock = draft.mode === "somar" ? product.stock + value : value;
