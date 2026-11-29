@@ -111,7 +111,7 @@ describe("Neon stock commands",()=>{
   expect(JSON.parse(String(historyWrite?.[1]?.[1]))[0].items).toHaveLength(499);
   const eventBatch=client.query.mock.calls.find(c=>String(c[0]).includes("INSERT INTO public.mobflow_sync_events"));
   const syncRows=JSON.parse(String(eventBatch?.[1]?.[3]));
-  expect(syncRows.at(-1).payload).toMatchObject({itemCount:499,operationType:"writeoff"});
+  expect(syncRows.at(-1)).toMatchObject({entity_type:"stock_writeoff",payload:{itemCount:499,operationType:"writeoff",snapshotAvailable:true}});
   expect(Buffer.byteLength(JSON.stringify(syncRows.at(-1).payload),"utf8")).toBeLessThan(131072);
   expect(releaseTransaction).toHaveBeenCalledWith(client,true);
  });
