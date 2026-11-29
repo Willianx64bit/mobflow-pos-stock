@@ -132,6 +132,16 @@ describe("MobFlow incremental event projection", () => {
     expect(next.stockTransfers[0]).toMatchObject({ id: "transfer-1", destinationName: "Loja B" });
   });
 
+  it("accepts a compact writeoff notification whose full history is fetched separately", () => {
+    const compactWriteoff = event({
+      category: "stock", entity_type: "stock_writeoff", entity_id: "writeoff-compact",
+      payload: { operation: "upsert", operationType: "writeoff", itemCount: 499, snapshotAvailable: true },
+    });
+    const next = applySyncEventsToState(state, [compactWriteoff]);
+    expect(next.stockWriteoffs).toHaveLength(0);
+    expect(next.products[0]?.stock).toBe(10);
+  });
+
   it("applies promotion upserts, preserves versions and deletes idempotently", () => {
     const promotionEvent = event({
       category: "promotions", entity_type: "promotion", entity_id: "promo-1",

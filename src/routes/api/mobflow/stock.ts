@@ -3,7 +3,7 @@ import {createFileRoute} from "@tanstack/react-router";
 import {beginAuthenticatedTransaction,jsonError,ApiAuthError} from "@/lib/server/mobflow-auth";
 import {releaseTransaction} from "@/lib/server/neon";
 type Operation="adjustment"|"writeoff"|"entry"|"transfer";
-type Input={operationId?:unknown;idempotencyKey?:unknown;operationType?:unknown;reason?:unknown;items?:unknown;costMode?:unknown;donationDestination?:unknown;number?:unknown;destinationName?:unknown;destinationDocument?:unknown;destinationPhone?:unknown;destinationStreet?:unknown;destinationNumber?:unknown;destinationCep?:unknown;destinationNeighborhood?:unknown;destinationCity?:unknown;destinationState?:unknown;};
+type Input={action?:unknown;document?:unknown;operationId?:unknown;idempotencyKey?:unknown;operationType?:unknown;reason?:unknown;items?:unknown;costMode?:unknown;donationDestination?:unknown;number?:unknown;destinationName?:unknown;destinationDocument?:unknown;destinationPhone?:unknown;destinationStreet?:unknown;destinationNumber?:unknown;destinationCep?:unknown;destinationNeighborhood?:unknown;destinationCity?:unknown;destinationState?:unknown;};
 class StockError extends Error{constructor(message:string,readonly status=400,readonly code="invalid_stock_operation"){super(message);}}
 const fail=(m:string,s=400,c="invalid_stock_operation"):never=>{throw new StockError(m,s,c);};
 const uuid=(v:unknown):v is string=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
@@ -13,11 +13,40 @@ const money=(v:number)=>Math.round((v+Number.EPSILON)*100)/100;
 function stableUuid(v:string){const b=createHash("sha256").update(v).digest().subarray(0,16);b[6]=((b[6]??0)&15)|0x50;b[8]=((b[8]??0)&0x3f)|0x80;const h=b.toString("hex");return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`;}
 function errorResponse(e:unknown){if(e instanceof StockError)return Response.json({ok:false,error:e.message,code:e.code},{status:e.status});if(e instanceof ApiAuthError)return jsonError(e);const code=typeof e==="object"&&e&&"code"in e?String((e as {code:unknown}).code):"";if(code==="23505")return Response.json({ok:false,error:"Esta movimentação já foi registrada.",code:"duplicate_operation"},{status:409});if(code==="23503"||code==="23514")return Response.json({ok:false,error:"A movimentação não atende às regras do estoque.",code:"stock_constraint"},{status:409});return jsonError(e);}
 async function schema(client:any){const r=await client.query("SELECT to_regclass('public.products')::text AS products,to_regclass('public.stock_movements')::text AS ledger,to_regclass('public.mobflow_sync_events')::text AS events,to_regprocedure('public.mobflow_append_sync_event(uuid,uuid,text,text,text,text,jsonb)')::text AS append_fn");if(Object.values(r.rows[0]??{}).some(v=>!v))fail("Estrutura relacional do estoque ainda não está pronta.",503,"stock_schema_not_ready");}
+async function readStockWriteoffs(request:Request){
+ const tx=await beginAuthenticatedTransaction(request);
+ try{
+  const result=await tx.client.query("SELECT CASE WHEN jsonb_typeof(state->'stockWriteoffs')='array' THEN state->'stockWriteoffs' ELSE '[]'::jsonb END AS stock_writeoffs FROM public.app_state WHERE owner_id=$1 LIMIT 1",[tx.identity.accountId]);
+  const stockWriteoffs=result.rows[0]?.stock_writeoffs??[];
+  await releaseTransaction(tx.client,true);
+  return Response.json({ok:true,stockWriteoffs});
+ }catch(error){await releaseTransaction(tx.client,false).catch(()=>undefined);return errorResponse(error);}
+}
+async function persistWriteoffDocument(request:Request,body:Input){
+ const operationId=str(body.operationId,100),document=body.document;
+ if(!operationId||!document||typeof document!=="object"||Array.isArray(document))fail("Documento da baixa inválido.");
+ const serialized=JSON.stringify(document);
+ if(Buffer.byteLength(serialized,"utf8")>1_000_000)fail("Documento da baixa excede o tamanho permitido.",413,"writeoff_document_too_large");
+ const tx=await beginAuthenticatedTransaction(request);
+ try{
+  const {client,identity}=tx;
+  if(!(identity.role==="manager"||(identity.role==="pdv"&&Array.isArray(identity.permissions)&&identity.permissions.includes("Operações"))))fail("Usuário sem permissão para anexar o documento.",403,"permission_denied");
+  await client.query("INSERT INTO public.app_state(owner_id,state) VALUES($1,'{}'::jsonb) ON CONFLICT(owner_id) DO NOTHING",[identity.accountId]);
+  const saved=await client.query(
+   "UPDATE public.app_state s SET state=jsonb_set(COALESCE(s.state,'{}'::jsonb),'{stockWriteoffs}',(SELECT COALESCE(jsonb_agg(CASE WHEN entry.item->>'id'=$2 THEN entry.item || jsonb_build_object('accessKey',($3::jsonb)->'accessKey','document',$3::jsonb) ELSE entry.item END ORDER BY entry.ordinality),'[]'::jsonb) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.state->'stockWriteoffs')='array' THEN s.state->'stockWriteoffs' ELSE '[]'::jsonb END) WITH ORDINALITY AS entry(item,ordinality)),true),updated_at=now() WHERE s.owner_id=$1 AND EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.state->'stockWriteoffs')='array' THEN s.state->'stockWriteoffs' ELSE '[]'::jsonb END) AS existing(item) WHERE existing.item->>'id'=$2)",
+   [identity.accountId,operationId,serialized]
+  );
+  if(saved.rowCount!==1)fail("A baixa não foi encontrada no histórico da empresa.",404,"writeoff_not_found");
+  await releaseTransaction(client,true);
+  return Response.json({ok:true,operationId});
+ }catch(error){await releaseTransaction(tx.client,false).catch(()=>undefined);throw error;}
+}
 export async function handleMobFlowStock(request:Request){
  if(process.env["MOBFLOW_AUTH_PROVIDER"]!=="better-auth")return Response.json({ok:false,error:"Comandos Neon de estoque não habilitados neste ambiente.",code:"stock_provider_disabled"},{status:503});
  let tx:Awaited<ReturnType<typeof beginAuthenticatedTransaction>>|null=null;
  try{
   const body=await request.json().catch(()=>null) as Input|null;if (!body || typeof body !== "object") return Response.json({ ok: false, error: "Solicitação inválida.", code: "invalid_stock_operation" }, { status: 400 });
+  if(body.action==="attach_writeoff_document"){try{return await persistWriteoffDocument(request,body);}catch(error){return errorResponse(error);}}
   const operationId=str(body.operationId,100),operationType=body.operationType as Operation,reason=str(body.reason,500);
   if(!operationId||!uuid(body.idempotencyKey)||!["adjustment","writeoff","entry","transfer"].includes(String(operationType))||!reason)fail("Identificação, tipo ou motivo inválido.");
   if(!Array.isArray(body.items)||body.items.length<1||body.items.length>10000)fail("Itens inválidos.");
@@ -95,7 +124,7 @@ export async function handleMobFlowStock(request:Request){
    entity_id:x.p.id,delivery_mode:"automatic",entity_type:"product",sequence_offset:i+1,
    payload:{operationId,operationType,delta:x.delta,stockBefore:x.before,stockAfter:x.after,quantity:x.item.quantity,productCode:str(x.p.code,80),productName:str(x.p.name,160),unit:x.p.unit,totalValue:x.value,reason,operator:identity.displayName||identity.username,occurredAt:now,mode:x.item.mode==="set"?"definir":"somar"}
   }));
-  eventRows.push({event_id:randomUUID(),idempotency_key:stableUuid(identity.accountId+":stock-operation-event:"+body.idempotencyKey),entity_id:operationId,delivery_mode:"manual",entity_type:"stock_operation",sequence_offset:changes.length+1,payload:{operationId,operationType,reason,operator:identity.displayName||identity.username,occurredAt:now,itemCount:changes.length}});
+  eventRows.push({event_id:randomUUID(),idempotency_key:stableUuid(identity.accountId+":stock-operation-event:"+body.idempotencyKey),entity_id:operationId,delivery_mode:"manual",entity_type:operationType==="writeoff"?"stock_writeoff":"stock_operation",sequence_offset:changes.length+1,payload:{operationId,operationType,reason,operator:identity.displayName||identity.username,occurredAt:now,itemCount:changes.length,...(operationType==="writeoff"?{operation:"upsert",snapshotAvailable:true,number:writeoffNumber||("NF: "+operationId.slice(-5))}: {})}});
   await client.query("INSERT INTO public.mobflow_sync_counters(tenant_id,last_sequence) VALUES($1,0) ON CONFLICT(tenant_id) DO NOTHING",[identity.accountId]);
   const counter=await client.query("UPDATE public.mobflow_sync_counters SET last_sequence=last_sequence+$2,updated_at=clock_timestamp() WHERE tenant_id=$1 RETURNING last_sequence",[identity.accountId,eventRows.length]);
   if(!counter.rows[0])fail("Não foi possível reservar a sequência de sincronização.",409,"stock_sync_sequence_failed");
@@ -114,10 +143,13 @@ export async function handleMobFlowStock(request:Request){
   }
   if(operationType==="writeoff") {
    const projection={id:operationId,number:writeoffNumber||("NF: "+operationId.slice(-5)),date:now,reason,costMode,donationDestination:reason==="Doação"?donationDestination:undefined,operator:identity.displayName||identity.username,items:changes.map(x=>({productId:x.p.id,code:str(x.p.code,80),name:str(x.p.name,160),unit:x.p.unit,quantity:x.item.quantity,previousStock:x.before,newStock:x.after,costMode,unitCost:x.unitValue,totalCost:x.value}))};
-   await client.query("SELECT public.mobflow_append_sync_event($1::uuid,$2::uuid,'stock','manual','stock_writeoff',$3,$4::jsonb)",[randomUUID(),stableUuid(identity.accountId+":stock-writeoff-event:"+body.idempotencyKey),operationId,JSON.stringify({operation:"upsert",stockOperation:projection})]);
+   // Keep the complete document in the tenant snapshot in this transaction; sync events remain compact.
+   await client.query("INSERT INTO public.app_state(owner_id,state) VALUES($1,'{}'::jsonb) ON CONFLICT(owner_id) DO NOTHING",[identity.accountId]);
+   const saved=await client.query("UPDATE public.app_state SET state=jsonb_set(COALESCE(state,'{}'::jsonb),'{stockWriteoffs}',COALESCE(CASE WHEN jsonb_typeof(state->'stockWriteoffs')='array' THEN state->'stockWriteoffs' ELSE '[]'::jsonb END,'[]'::jsonb)||$2::jsonb,true),updated_at=now() WHERE owner_id=$1",[identity.accountId,JSON.stringify([projection])]);
+   if(saved.rowCount!==1)fail("Não foi possível gravar a baixa no histórico da empresa.",409,"writeoff_history_not_saved");
   }
   await releaseTransaction(client,true);tx=null;
   return Response.json({ok:true,replayed:false,operation:{id:operationId,type:operationType,items:changes.map(x=>({productId:x.p.id,quantity:x.item.quantity,stockBefore:x.before,stockAfter:x.after,delta:x.delta}))}},{status:201});
  }catch(e){if(tx)await releaseTransaction(tx.client,false).catch(()=>undefined);return errorResponse(e);}
 }
-export const Route=createFileRoute("/api/mobflow/stock")({server:{handlers:{POST:({request})=>handleMobFlowStock(request)}}});
+export const Route=createFileRoute("/api/mobflow/stock")({server:{handlers:{GET:({request})=>readStockWriteoffs(request),POST:({request})=>handleMobFlowStock(request)}}});

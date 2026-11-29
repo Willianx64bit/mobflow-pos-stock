@@ -444,6 +444,7 @@ type MobFlowApiBody = {
   nextCursor?: unknown;
   session?: unknown;
   data?: unknown;
+  stockWriteoffs?: unknown;
 };
 
 async function callMobFlowApi(path: string, init: RequestInit = {}) {
@@ -1246,6 +1247,13 @@ export async function applyIncrementalEvents(events: import("@/lib/sync-outbox")
     return contact;
   }))).filter((contact): contact is BusinessContact => contact !== null);
   const next = applySyncEventsToState(state, events);
+  if (events.some((event) => event.category === "stock" && event.entity_type === "stock_writeoff" && event.payload?.["snapshotAvailable"] === true)) {
+    const writeoffs = await callMobFlowApi("/api/mobflow/stock");
+    if (!writeoffs.response.ok || writeoffs.body.ok !== true || !Array.isArray(writeoffs.body.stockWriteoffs)) {
+      throw new Error("Não foi possível atualizar o histórico de baixas neste dispositivo.");
+    }
+    next.stockWriteoffs = writeoffs.body.stockWriteoffs as StockWriteoff[];
+  }
   if (refreshedContacts.length) {
     const contacts = [...(next.contacts ?? [])];
     for (const contact of refreshedContacts) {
@@ -1820,6 +1828,7 @@ export const actions = {
       operator: typeof window !== "undefined" ? sessionStorage.getItem("mobflow-username")?.trim() || undefined : undefined,
       items,
     };
+    let responseReceived = false;
     try {
       const result = await callMobFlowApi("/api/mobflow/stock", {
         method: "POST",
@@ -1829,19 +1838,22 @@ export const actions = {
           number: entry.number, items: items.map((item) => ({ productId: item.productId, quantity: item.quantity })),
         }),
       });
+      responseReceived = true;
       if (!result.response.ok || result.body.ok !== true) {
         throw new Error(String(result.body.error ?? "O Neon não confirmou a baixa."));
       }
-      // The stock endpoint already committed the complete operation. Refresh the
-      // authoritative snapshot without clearing the current screen during the request.
-      await hydrateStore(true);
+      // A successful HTTP response confirms the transaction. A later snapshot
+      // refresh failure must not turn that committed operation into a retryable failure.
+      await hydrateStore(true).catch((refreshError) => console.warn("[MobFlow Writeoff] Snapshot refresh deferred:", refreshError));
       return entry;
     } catch (error) {
-      // Reconcile before permitting a retry: the server may have committed even
-      // if the response was lost. Never apply the stock deduction a second time.
+      // A lost HTTP response is ambiguous: the server may already have committed.
       await hydrateStore(true).catch(() => undefined);
       if ((state.stockWriteoffs ?? []).some((item) => item.id === entry.id)) return entry;
       console.error("[MobFlow Writeoff]", error);
+      if (!responseReceived) {
+        throw new Error("A conexão caiu antes da confirmação. A baixa pode ter sido registrada; atualize o estoque e o histórico antes de tentar novamente para evitar uma duplicidade.");
+      }
       return false;
     }
   },
@@ -1893,14 +1905,16 @@ export const actions = {
     }
   },
   attachStockTransferDocument(id: string, document: unknown) { if (!(state.stockTransfers ?? []).some((item) => item.id === id)) return false; set({ stockTransfers: (state.stockTransfers ?? []).map((item) => item.id === id ? { ...item, document } : item) }); return true; },
-  attachStockWriteoffDocument(id: string, document: unknown) {
+  async attachStockWriteoffDocument(id: string, document: unknown) {
     if (!id || !document || typeof document !== "object" || Array.isArray(document)) return false;
-    const current = state.stockWriteoffs ?? [];
-    const exists = current.some((item) => item.id === id);
-    const next = exists
-      ? current.map((item) => item.id === id ? { ...item, accessKey: (document as any).accessKey, document } : item)
-      : [{ ...(document as StockWriteoff), id, document }, ...current];
-    set({ stockWriteoffs: next });
+    if (!(state.stockWriteoffs ?? []).some((item) => item.id === id)) return false;
+    const result = await callMobFlowApi("/api/mobflow/stock", {
+      method: "POST",
+      body: JSON.stringify({ action: "attach_writeoff_document", operationId: id, document }),
+    });
+    if (!result.response.ok || result.body.ok !== true) throw new Error(String(result.body.error ?? "Não foi possível salvar o documento da baixa no histórico."));
+    const next = (state.stockWriteoffs ?? []).map((item) => item.id === id ? { ...item, accessKey: (document as any).accessKey, document } : item);
+    set({ stockWriteoffs: next }, { persist: false });
     return true;
   },
   deleteProduct(id: string) {
