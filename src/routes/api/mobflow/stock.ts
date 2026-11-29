@@ -66,14 +66,38 @@ export async function handleMobFlowStock(request:Request){
    return {p,item,before,after,delta,lineKey:String(index+1),value:money(Math.abs(delta)*unitValue),unitValue};
   });
   const now=new Date().toISOString();
-  for(const x of changes){
-   const update=await client.query("UPDATE public.products SET stock=$3,version=version+1,updated_at=now() WHERE tenant_id=$1 AND id=$2 AND stock=$4",[identity.accountId,x.p.id,x.after,x.before]);
-   if(update.rowCount!==1)fail("Estoque alterado por outra operação. Atualize e tente novamente.",409,"stock_conflict");
-   const movementId=operationId+":"+x.p.id,key=stableUuid(identity.accountId+":stock:"+body.idempotencyKey+":"+x.p.id);
-   await client.query("INSERT INTO public.stock_movements(tenant_id,id,operation_id,operation_type,line_key,product_id,product_code,product_name,unit,quantity,total_value,stock_before,stock_after,delta,operator_profile_id,operator_snapshot,details,occurred_at,idempotency_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)",[identity.accountId,movementId,operationId,operationType,x.lineKey,x.p.id,x.p.code,x.p.name,x.p.unit,x.item.quantity,x.value,x.before,x.after,x.delta,identity.userId,identity.displayName||identity.username,reason,now,key]);
-   await client.query("SELECT public.mobflow_append_sync_event($1::uuid,$2::uuid,'stock','automatic','product',$3,$4::jsonb)",[randomUUID(),stableUuid(identity.accountId+":stock-event:"+body.idempotencyKey+":"+x.p.id),x.p.id,JSON.stringify({operationId,operationType,delta:x.delta,stockBefore:x.before,stockAfter:x.after,quantity:x.item.quantity,productCode:str(x.p.code,80),productName:str(x.p.name,160),unit:x.p.unit,totalValue:x.value,reason,operator:identity.displayName||identity.username,occurredAt:now})]);
-  }
-  await client.query("SELECT public.mobflow_append_sync_event($1::uuid,$2::uuid,'stock','manual','stock_operation',$3,$4::jsonb)",[randomUUID(),stableUuid(identity.accountId+":stock-operation-event:"+body.idempotencyKey),operationId,JSON.stringify({operationId,operationType,reason,operator:identity.displayName||identity.username,occurredAt:now,items:operationType==="adjustment"?undefined:changes.map(x=>({productId:x.p.id,code:str(x.p.code,80),name:str(x.p.name,160),unit:x.p.unit,quantity:x.item.quantity,mode:x.item.mode==="set"?"definir":"somar",previousStock:x.before,newStock:x.after,delta:x.delta,totalValue:x.value})),stockAdjustment:operationType==="adjustment"?{id:operationId,date:now,reason,operator:identity.displayName||identity.username,items:changes.map(x=>({productId:x.p.id,code:str(x.p.code,80),name:str(x.p.name,160),unit:x.p.unit,mode:x.item.mode==="set"?"definir":"somar",quantity:x.item.quantity,previousStock:x.before,newStock:x.after}))}:undefined})]);
+  // Apply the whole count set-wise. Avoid thousands of round trips inside
+  // one transaction: one UPDATE, one ledger INSERT and one event batch.
+  const rowsJson = JSON.stringify(changes.map((x) => ({
+   productId:x.p.id, productCode:str(x.p.code,80), productName:str(x.p.name,160), unit:x.p.unit,
+   quantity:x.item.quantity, totalValue:x.value, stockBefore:x.before, stockAfter:x.after, delta:x.delta,
+   lineKey:x.lineKey, idempotencyKey:stableUuid(identity.accountId+":stock:"+body.idempotencyKey+":"+x.p.id),
+   eventId:randomUUID(), eventKey:stableUuid(identity.accountId+":stock-event:"+body.idempotencyKey+":"+x.p.id),
+   mode:x.item.mode
+  })));
+  const update=await client.query(
+   "UPDATE public.products AS p SET stock=x.stock_after,version=p.version+1,updated_at=now() FROM jsonb_to_recordset($2::jsonb) AS x(product_id text,stock_before numeric,stock_after numeric) WHERE p.tenant_id=$1 AND p.id=x.product_id AND p.stock=x.stock_before",
+   [identity.accountId,rowsJson]
+  );
+  if(update.rowCount!==changes.length)fail("Estoque alterado por outra operação. Atualize e tente novamente.",409,"stock_conflict");
+  await client.query(
+   "INSERT INTO public.stock_movements(tenant_id,id,operation_id,operation_type,line_key,product_id,product_code,product_name,unit,quantity,total_value,stock_before,stock_after,delta,operator_profile_id,operator_snapshot,details,occurred_at,idempotency_key) SELECT $1,$2||':'||x.product_id,$3,$4,x.line_key,x.product_id,x.product_code,x.product_name,x.unit,x.quantity,x.total_value,x.stock_before,x.stock_after,x.delta,$5,$6,$7,$8,x.idempotency_key FROM jsonb_to_recordset($9::jsonb) AS x(product_id text,product_code text,product_name text,unit text,quantity numeric,total_value numeric,stock_before numeric,stock_after numeric,delta numeric,line_key text,idempotency_key uuid)",
+   [identity.accountId,operationId,operationId,operationType,identity.userId,identity.displayName||identity.username,reason,now,rowsJson]
+  );
+  const eventRows=changes.map((x,i)=>({
+   event_id:JSON.parse(rowsJson)[i].eventId,idempotency_key:JSON.parse(rowsJson)[i].eventKey,
+   entity_id:x.p.id,delivery_mode:"automatic",entity_type:"product",sequence_offset:i+1,
+   payload:{operationId,operationType,delta:x.delta,stockBefore:x.before,stockAfter:x.after,quantity:x.item.quantity,productCode:str(x.p.code,80),productName:str(x.p.name,160),unit:x.p.unit,totalValue:x.value,reason,operator:identity.displayName||identity.username,occurredAt:now,mode:x.item.mode==="set"?"definir":"somar"}
+  }));
+  eventRows.push({event_id:randomUUID(),idempotency_key:stableUuid(identity.accountId+":stock-operation-event:"+body.idempotencyKey),entity_id:operationId,delivery_mode:"manual",entity_type:"stock_operation",sequence_offset:changes.length+1,payload:{operationId,operationType,reason,operator:identity.displayName||identity.username,occurredAt:now,itemCount:changes.length}});
+  await client.query("INSERT INTO public.mobflow_sync_counters(tenant_id,last_sequence) VALUES($1,0) ON CONFLICT(tenant_id) DO NOTHING",[identity.accountId]);
+  const counter=await client.query("UPDATE public.mobflow_sync_counters SET last_sequence=last_sequence+$2,updated_at=clock_timestamp() WHERE tenant_id=$1 RETURNING last_sequence",[identity.accountId,eventRows.length]);
+  if(!counter.rows[0])fail("Não foi possível reservar a sequência de sincronização.",409,"stock_sync_sequence_failed");
+  await client.query(
+   "INSERT INTO public.mobflow_sync_events(event_id,tenant_id,sequence,idempotency_key,actor_profile_id,category,delivery_mode,entity_type,entity_id,payload) SELECT x.event_id,$1,$2::bigint-x.total_count+x.sequence_offset,x.idempotency_key,$3,'stock',x.delivery_mode,x.entity_type,x.entity_id,x.payload FROM (SELECT r.*,count(*) OVER() AS total_count FROM jsonb_to_recordset($4::jsonb) AS r(event_id uuid,idempotency_key uuid,entity_id text,delivery_mode text,entity_type text,sequence_offset bigint,payload jsonb)) x",
+   [identity.accountId,counter.rows[0].last_sequence,identity.userId,JSON.stringify(eventRows)]
+  );
+  await client.query("INSERT INTO public.mobflow_realtime_signals(tenant_id,last_sequence) VALUES($1,$2) ON CONFLICT(tenant_id) DO UPDATE SET last_sequence=GREATEST(public.mobflow_realtime_signals.last_sequence,EXCLUDED.last_sequence)",[identity.accountId,counter.rows[0].last_sequence]);
   if(operationType==="transfer") {
    const transfer={id:operationId,number:writeoffNumber||("TR: "+operationId.slice(-6)),date:now,reason:"Transferência de produtos, Vendas",destinationName,destinationDocument:str(body.destinationDocument,32)||undefined,destinationPhone:str(body.destinationPhone,32)||undefined,destinationStreet:str(body.destinationStreet,160)||undefined,destinationNumber:str(body.destinationNumber,30)||undefined,destinationCep:str(body.destinationCep,16)||undefined,destinationNeighborhood:str(body.destinationNeighborhood,100)||undefined,destinationCity:str(body.destinationCity,100)||undefined,destinationState:str(body.destinationState,2)||undefined,costMode,operator:identity.displayName||identity.username,items:changes.map(x=>({productId:x.p.id,code:str(x.p.code,80),ref:undefined,name:str(x.p.name,160),unit:x.p.unit,quantity:x.item.quantity,previousStock:x.before,newStock:x.after,costMode,unitCost:x.unitValue,totalCost:x.value}))};
    await client.query("INSERT INTO public.app_state(owner_id,state) VALUES($1,'{}'::jsonb) ON CONFLICT(owner_id) DO NOTHING",[identity.accountId]);
