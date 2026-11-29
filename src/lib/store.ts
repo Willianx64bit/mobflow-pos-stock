@@ -1800,8 +1800,9 @@ export const actions = {
   async applyStockWriteoff(input: { reason: "Perda" | "Consumo" | "Doação"; donationDestination?: string | undefined; costMode: "compra" | "venda" | "media"; items: { productId: string; quantity: number }[]; requireOnline?: boolean }) {
     const reason = input.reason;
     if (!input.items.length || (reason === "Doação" && !input.donationDestination?.trim())) return false;
+    const productsById = new Map(state.products.map((product) => [product.id, product]));
     const prepared = input.items.map((item) => {
-      const p = state.products.find((x) => x.id === item.productId);
+      const p = productsById.get(item.productId);
       if (!p || !Number.isFinite(item.quantity) || item.quantity <= 0 || (p.unit !== "kg" && !Number.isInteger(item.quantity))) return null;
       const quantity = p.unit === "kg" ? Math.round(item.quantity * 1000) / 1000 : item.quantity;
       const purchase = Math.max(0, p.cost ?? 0);
@@ -1846,8 +1847,9 @@ export const actions = {
   },
   async applyStockTransfer(input: { destinationName: string; destinationDocument?: string; destinationPhone?: string; destinationStreet?: string; destinationNumber?: string; destinationCep?: string; destinationNeighborhood?: string; destinationCity?: string; destinationState?: string; costMode: "compra" | "venda" | "media"; items: { productId: string; quantity: number }[]; requireOnline?: boolean }) {
     if (!input.destinationName.trim() || !input.items.length) return false;
+    const productsById = new Map(state.products.map((product) => [product.id, product]));
     const prepared = input.items.map((item) => {
-      const p = state.products.find((x) => x.id === item.productId);
+      const p = productsById.get(item.productId);
       if (!p || !Number.isFinite(item.quantity) || item.quantity <= 0 || (p.unit !== "kg" && !Number.isInteger(item.quantity))) return null;
       const quantity = p.unit === "kg" ? Math.round(item.quantity * 1000) / 1000 : item.quantity;
       const purchase = Math.max(0, p.cost ?? 0), sale = Math.max(0, p.price ?? 0);
