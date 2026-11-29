@@ -2255,8 +2255,10 @@ export const actions = {
   applyStockAdjustmentBatch(input: { reason: string; items: { productId: string; mode: "somar" | "definir"; quantity: number }[]; requireOnline?: boolean }) {
     const reason = input.reason.trim();
     if (!reason || !input.items.length) return false;
+    // Index the catalog once so large spreadsheet counts do not repeatedly scan it.
+    const productsById = new Map(state.products.map((product) => [product.id, product]));
     const prepared = input.items.map((item) => {
-      const product = state.products.find((p) => p.id === item.productId);
+      const product = productsById.get(item.productId);
       if (!product || !Number.isFinite(item.quantity) || item.quantity < 0) return null;
       if (product.unit !== "kg" && !Number.isInteger(item.quantity)) return null;
       const quantity = product.unit === "kg" ? Math.round(item.quantity * 1000) / 1000 : item.quantity;
@@ -2274,11 +2276,12 @@ export const actions = {
       operator: typeof window !== "undefined" ? sessionStorage.getItem("mobflow-username")?.trim() || undefined : undefined,
       items,
     };
+    const changedById = new Map(items.map((item) => [item.productId, item]));
     const updatedProducts = state.products.map((product) => {
-      const changed = items.find((item) => item.productId === product.id);
+      const changed = changedById.get(product.id);
       return changed ? { ...product, stock: changed.newStock } : product;
     });
-    const stockMovements = items.map((item) => movementEntry({ id: `${id}:${item.productId}`, operationId: id, date: adjustment.date, type: "Balanço", productId: item.productId, productCode: item.code, productName: item.name, unit: item.unit, quantity: Math.abs(item.newStock - item.previousStock), totalValue: Math.round(Math.abs(item.newStock - item.previousStock) * (state.products.find((p) => p.id === item.productId)?.price ?? 0) * 100) / 100, stockBefore: item.previousStock, stockAfter: item.newStock, delta: item.newStock - item.previousStock, details: reason }));
+    const stockMovements = items.map((item) => movementEntry({ id: `${id}:${item.productId}`, operationId: id, date: adjustment.date, type: "Balanço", productId: item.productId, productCode: item.code, productName: item.name, unit: item.unit, quantity: Math.abs(item.newStock - item.previousStock), totalValue: Math.round(Math.abs(item.newStock - item.previousStock) * (productsById.get(item.productId)?.price ?? 0) * 100) / 100, stockBefore: item.previousStock, stockAfter: item.newStock, delta: item.newStock - item.previousStock, details: reason }));
     const queued = enqueueDomainCommand("stock", {
       operationId: id, operationType: "adjustment", reason,
       items: items.map((item) => ({ productId: item.productId, mode: item.mode === "definir" ? "set" : "add", quantity: item.quantity })),
