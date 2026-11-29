@@ -1890,8 +1890,13 @@ export const actions = {
   },
   attachStockTransferDocument(id: string, document: unknown) { if (!(state.stockTransfers ?? []).some((item) => item.id === id)) return false; set({ stockTransfers: (state.stockTransfers ?? []).map((item) => item.id === id ? { ...item, document } : item) }); return true; },
   attachStockWriteoffDocument(id: string, document: unknown) {
-    if (!(state.stockWriteoffs ?? []).some((item) => item.id === id)) return false;
-    set({ stockWriteoffs: (state.stockWriteoffs ?? []).map((item) => item.id === id ? { ...item, document } : item) });
+    if (!id || !document || typeof document !== "object" || Array.isArray(document)) return false;
+    const current = state.stockWriteoffs ?? [];
+    const exists = current.some((item) => item.id === id);
+    const next = exists
+      ? current.map((item) => item.id === id ? { ...item, accessKey: (document as any).accessKey, document } : item)
+      : [{ ...(document as StockWriteoff), id, document }, ...current];
+    set({ stockWriteoffs: next });
     return true;
   },
   deleteProduct(id: string) {

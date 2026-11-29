@@ -437,9 +437,13 @@ LEFT JOIN public.mobflow_sync_counters AS c ON c.tenant_id = scope.owner_id`,
                 { key: "stockWriteoffs", entityType: "stock_writeoff", project: (item: Record<string, unknown>) => ({
                   id: String(item["id"] ?? ""), number: item["number"], date: item["date"], reason: item["reason"],
                   costMode: item["costMode"], operator: item["operator"],
+                  accessKey: typeof item["accessKey"] === "string" ? item["accessKey"] : undefined,
+                  document: item["document"] && typeof item["document"] === "object" && !Array.isArray(item["document"])
+                    ? item["document"] : undefined,
                   items: Array.isArray(item["items"]) ? item["items"].map((line: Record<string, unknown>) => ({
                     productId: line["productId"], code: line["code"], name: line["name"], unit: line["unit"],
                     quantity: line["quantity"], previousStock: line["previousStock"], newStock: line["newStock"],
+                    costMode: line["costMode"], unitCost: line["unitCost"], totalCost: line["totalCost"],
                   })) : [],
                 }) },
                 { key: "stockTransfers", entityType: "stock_transfer", project: (item: Record<string, unknown>) => ({
