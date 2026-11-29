@@ -304,6 +304,7 @@ function load() {
 function normalizeState() {
   state.contacts = Array.isArray(state.contacts) ? state.contacts : [];
   state.products = Array.isArray(state.products) ? state.products : [];
+  const productsById = new Map(state.products.map((product) => [product.id, product]));
   state.cart = Array.isArray(state.cart) ? state.cart : [];
   state.sales = Array.isArray(state.sales) ? state.sales : [];
   state.cashSessions = Array.isArray(state.cashSessions) ? state.cashSessions : [];
