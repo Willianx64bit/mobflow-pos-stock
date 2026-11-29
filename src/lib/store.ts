@@ -1247,12 +1247,34 @@ export async function applyIncrementalEvents(events: import("@/lib/sync-outbox")
     return contact;
   }))).filter((contact): contact is BusinessContact => contact !== null);
   const next = applySyncEventsToState(state, events);
-  if (events.some((event) => event.category === "stock" && event.entity_type === "stock_writeoff" && event.payload?.["snapshotAvailable"] === true)) {
-    const writeoffs = await callMobFlowApi("/api/mobflow/stock");
-    if (!writeoffs.response.ok || writeoffs.body.ok !== true || !Array.isArray(writeoffs.body.stockWriteoffs)) {
-      throw new Error("Não foi possível atualizar o histórico de baixas neste dispositivo.");
+  const hasWriteoffSnapshot = events.some((event) => event.category === "stock" && event.entity_type === "stock_writeoff" && event.payload?.["snapshotAvailable"] === true);
+  const hasTransferSnapshot = events.some((event) => event.category === "stock" && event.entity_type === "stock_transfer" && event.payload?.["snapshotAvailable"] === true);
+  if (hasWriteoffSnapshot || hasTransferSnapshot) {
+    const localWriteoffDocuments = new Map((state.stockWriteoffs ?? []).filter((item) => item.document && typeof item.document === "object").map((item) => [item.id, item.document]));
+    const localTransferDocuments = new Map((state.stockTransfers ?? []).filter((item) => item.document && typeof item.document === "object").map((item) => [item.id, item.document]));
+    const history = await callMobFlowApi("/api/mobflow/stock");
+    if (!history.response.ok || history.body.ok !== true ||
+        (hasWriteoffSnapshot && !Array.isArray(history.body.stockWriteoffs)) ||
+        (hasTransferSnapshot && !Array.isArray(history.body.stockTransfers))) {
+      throw new Error("Não foi possível atualizar o histórico de movimentações neste dispositivo.");
     }
-    next.stockWriteoffs = writeoffs.body.stockWriteoffs as StockWriteoff[];
+    const remoteWriteoffs = (Array.isArray(history.body.stockWriteoffs) ? history.body.stockWriteoffs : []) as StockWriteoff[];
+    const remoteTransfers = (Array.isArray(history.body.stockTransfers) ? history.body.stockTransfers : []) as StockTransfer[];
+    const remoteTransfersById = new Map(remoteTransfers.map((item) => [item.id, item]));
+    for (const [id, document] of localTransferDocuments) {
+      const remote = remoteTransfersById.get(id);
+      if (!remote || remote.document) continue;
+      const attached = await callMobFlowApi("/api/mobflow/stock", { method: "POST", body: JSON.stringify({ action: "attach_transfer_document", operationId: id, document }) });
+      if (!attached.response.ok || attached.body.ok !== true) throw new Error(String(attached.body.error ?? "Não foi possível sincronizar a DANFE da transferência."));
+    }
+    if (hasWriteoffSnapshot) next.stockWriteoffs = remoteWriteoffs.map((item) => {
+      const document = localWriteoffDocuments.get(item.id);
+      return document && !item.document ? { ...item, accessKey: (document as any).accessKey, document } : item;
+    });
+    if (hasTransferSnapshot) next.stockTransfers = remoteTransfers.map((item) => {
+      const document = localTransferDocuments.get(item.id);
+      return document && !item.document ? { ...item, accessKey: (document as any).accessKey, document } : item;
+    });
   }
   if (refreshedContacts.length) {
     const contacts = [...(next.contacts ?? [])];
@@ -1904,7 +1926,23 @@ export const actions = {
       return false;
     }
   },
-  attachStockTransferDocument(id: string, document: unknown) { if (!(state.stockTransfers ?? []).some((item) => item.id === id)) return false; set({ stockTransfers: (state.stockTransfers ?? []).map((item) => item.id === id ? { ...item, document } : item) }); return true; },
+  async attachStockTransferDocument(id: string, document: unknown) {
+    if (!id || !document || typeof document !== "object" || Array.isArray(document)) return false;
+    if (!(state.stockTransfers ?? []).some((item) => item.id === id)) return false;
+    const next = (state.stockTransfers ?? []).map((item) => item.id === id
+      ? { ...item, accessKey: (document as any).accessKey, document }
+      : item);
+    set({ stockTransfers: next }, { persist: false });
+    const result = await callMobFlowApi("/api/mobflow/stock", {
+      method: "POST",
+      body: JSON.stringify({ action: "attach_transfer_document", operationId: id, document }),
+    });
+    if (!result.response.ok || result.body.ok !== true) {
+      throw new Error(String(result.body.error ?? "Não foi possível salvar a DANFE da transferência no histórico."));
+    }
+    set({ stockTransfers: next }, { persist: false });
+    return true;
+  },
   async attachStockWriteoffDocument(id: string, document: unknown) {
     if (!id || !document || typeof document !== "object" || Array.isArray(document)) return false;
     if (!(state.stockWriteoffs ?? []).some((item) => item.id === id)) return false;
