@@ -1930,10 +1930,6 @@ export const actions = {
   async attachStockTransferDocument(id: string, document: unknown) {
     if (!id || !document || typeof document !== "object" || Array.isArray(document)) return false;
     if (!(state.stockTransfers ?? []).some((item) => item.id === id)) return false;
-    const next = (state.stockTransfers ?? []).map((item) => item.id === id
-      ? { ...item, accessKey: (document as any).accessKey, document }
-      : item);
-    set({ stockTransfers: next }, { persist: false });
     const result = await callMobFlowApi("/api/mobflow/stock", {
       method: "POST",
       body: JSON.stringify({ action: "attach_transfer_document", operationId: id, document }),
@@ -1941,6 +1937,9 @@ export const actions = {
     if (!result.response.ok || result.body.ok !== true) {
       throw new Error(String(result.body.error ?? "Não foi possível salvar a DANFE da transferência no histórico."));
     }
+    const next = (state.stockTransfers ?? []).map((item) => item.id === id
+      ? { ...item, accessKey: (document as any).accessKey, document }
+      : item);
     set({ stockTransfers: next }, { persist: false });
     return true;
   },
