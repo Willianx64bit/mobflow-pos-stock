@@ -25,8 +25,11 @@ const field=(v:unknown,name:string,required=false,max=160):string|null=>{
 const amount=(v:unknown,name:string,fallback?:number):number=>{
   if(v===undefined&&fallback!==undefined)return fallback;
   const n=typeof v==="number"?v:Number(v);
-  if(!Number.isFinite(n)||n<0||Math.round(n*100)!==n*100)fail("Valor inválido: "+name+".");
-  return n;
+  const cents=n*100;
+  const roundedCents=Math.round(cents);
+  // Avoid rejecting valid two-decimal prices because of IEEE-754 floating-point noise.
+  if(!Number.isFinite(n)||n<0||Math.abs(cents-roundedCents)>1e-7)fail("Valor inválido: "+name+".");
+  return roundedCents/100;
 };
 const qty=(v:unknown,name:string,unit:"un"|"kg",fallback?:number):number=>{
   if(v===undefined&&fallback!==undefined)return fallback;
