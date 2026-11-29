@@ -69,9 +69,14 @@ export async function handleMobFlowStock(request:Request){
   // Apply the whole count set-wise. Avoid thousands of round trips inside
   // one transaction: one UPDATE, one ledger INSERT and one event batch.
   const rowsJson = JSON.stringify(changes.map((x) => ({
-   productId:x.p.id, productCode:str(x.p.code,80), productName:str(x.p.name,160), unit:x.p.unit,
-   quantity:x.item.quantity, totalValue:x.value, stockBefore:x.before, stockAfter:x.after, delta:x.delta,
-   lineKey:x.lineKey, idempotencyKey:stableUuid(identity.accountId+":stock:"+body.idempotencyKey+":"+x.p.id),
+   productId:x.p.id, product_id:x.p.id,
+   productCode:str(x.p.code,80), product_code:str(x.p.code,80),
+   productName:str(x.p.name,160), product_name:str(x.p.name,160), unit:x.p.unit,
+   quantity:x.item.quantity, totalValue:x.value, total_value:x.value,
+   stockBefore:x.before, stock_before:x.before, stockAfter:x.after, stock_after:x.after, delta:x.delta,
+   lineKey:x.lineKey, line_key:x.lineKey,
+   idempotencyKey:stableUuid(identity.accountId+":stock:"+body.idempotencyKey+":"+x.p.id),
+   idempotency_key:stableUuid(identity.accountId+":stock:"+body.idempotencyKey+":"+x.p.id),
    eventId:randomUUID(), eventKey:stableUuid(identity.accountId+":stock-event:"+body.idempotencyKey+":"+x.p.id),
    mode:x.item.mode
   })));
