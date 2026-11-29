@@ -269,7 +269,7 @@ function persistLocalState() {
       localStorage.setItem(localProductsCacheKey(), JSON.stringify(state.products));
       cachedLocalProductsRef = state.products;
     }
-    const lightweightState = { ...state, products: [] as Product[] };
+    const lightweightState = { ...state, products: [] as Product[], stockMovements: (state.stockMovements ?? []).slice(0, 50) };
     localStorage.setItem(activeStateKey, JSON.stringify(lightweightState));
   } catch (error) {
     console.warn("[MobFlow Cache] Local state could not be fully persisted:", error);
@@ -396,7 +396,7 @@ function normalizeState() {
       runningStock = Math.round((runningStock - movement.delta) * 1000) / 1000;
     }
   }
-  state.stockMovements = [...legacyCandidates, ...state.stockMovements].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  state.stockMovements = [...legacyCandidates, ...state.stockMovements].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 50);
   state.cashSessions = Array.isArray(state.cashSessions) ? state.cashSessions : [];
   state.cashMovements = Array.isArray(state.cashMovements) ? state.cashMovements : [];
   state.conferences = Array.isArray(state.conferences) ? state.conferences : [];
@@ -1192,6 +1192,11 @@ function scheduleStatePersist() {
 
 function set(next: Partial<State>, options: { persist?: boolean } = {}) {
   state = { ...state, ...next };
+  if (next.stockMovements) {
+    state.stockMovements = [...next.stockMovements]
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+      .slice(0, 50);
+  }
   persistLocalState();
   listeners.forEach((l) => l());
   if (options.persist !== false) scheduleStatePersist();
