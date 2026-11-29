@@ -19,6 +19,7 @@ export const Route = createFileRoute("/balanco-estoque")({
 function BalancoEstoque() {
   const navigate = useNavigate();
   const products = useStore((s) => s.products);
+  const productsById = useMemo(() => new Map(products.map((product) => [product.id, product])), [products]);
   const history = useStore((s) => s.stockAdjustments ?? []);
   const [query, setQuery] = useState("");
   const [quickInsert, setQuickInsert] = useState(false);
@@ -109,7 +110,6 @@ function BalancoEstoque() {
     const payload: { productId: string; mode: "somar" | "definir"; quantity: number }[] = [];
     // Validate the imported batch against an indexed catalog instead of
     // searching 30k+ products again for every spreadsheet row.
-    const productsById = new Map(products.map((product) => [product.id, product]));
     for (const draft of drafts) {
       if (!draft.quantity.trim()) { setError("Informe a quantidade ou o novo saldo de todos os produtos."); return; }
       const value = Number(draft.quantity.trim().replace(",", "."));
@@ -292,7 +292,7 @@ function BalancoEstoque() {
             {drafts.length === 0 ? null : (
               <div className="space-y-3">
                 {drafts.map((draft) => {
-                  const product = products.find((p) => p.id === draft.productId);
+                  const product = productsById.get(draft.productId);
                   if (!product) return null;
                   return (
                     <div key={draft.productId} className="flex items-center gap-3 rounded-xl border border-border bg-background px-3 py-3">
@@ -314,7 +314,7 @@ function BalancoEstoque() {
           ) : null}
           {editingProductId && (() => {
             const draft = drafts.find((d) => d.productId === editingProductId);
-            const product = products.find((p) => p.id === editingProductId);
+            const product = productsById.get(editingProductId);
             if (!draft || !product) return null;
             const raw = draft.quantity.trim();
             const value = raw ? Number(raw.replace(",", ".")) : NaN;
