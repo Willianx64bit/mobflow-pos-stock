@@ -27,6 +27,7 @@ function Recebimento() {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [transitioningTo, setTransitioningTo] = useState<2 | 3 | null>(null);
   const [savingNote, setSavingNote] = useState(false);
+  const [importProgress, setImportProgress] = useState<{active:boolean;done:number;total:number;stage:string}>({active:false,done:0,total:0,stage:""});
   const [showSupplierSuggestions, setShowSupplierSuggestions] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [filterStart, setFilterStart] = useState("");
@@ -126,7 +127,10 @@ function Recebimento() {
     XLSX.writeFile(workbook, "modelo-importacao-produtos.xlsx");
   };
   const importProducts = async (file?: File) => {
-    if (!file) return;
+    if (!file || importProgress.active) return;
+    setImportProgress({active:true,done:0,total:0,stage:"Lendo planilha..."});
+    setError("");
+    setMessage("");
     try {
       const workbook = XLSX.read(await file.arrayBuffer(), { type: "array" });
       const firstSheetName = workbook.SheetNames[0];
@@ -134,35 +138,47 @@ function Recebimento() {
       const firstSheet = workbook.Sheets[firstSheetName];
       if (!firstSheet) throw new Error("Não foi possível ler a primeira aba da planilha.");
       const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, { defval: "" });
-      const imported: { productId: string; quantity: string }[] = [];
-      const missing: string[] = [];
-      for (const row of rows) {
-        const codeKey = Object.keys(row).find(k => k.trim().toUpperCase() === "CÓDIGO" || k.trim().toUpperCase() === "CODIGO" || k.trim().toUpperCase() === "CÓDIGO DE BARRAS");
-        const qtyKey = Object.keys(row).find(k => k.trim().toUpperCase() === "QUANTIDADE" || k.trim().toUpperCase() === "QTD");
-        const code = String(codeKey ? row[codeKey] : "").trim().replace(/\.0$/, "");
-        const quantity = Number(String(qtyKey ? row[qtyKey] : "").replace(",", "."));
-        if (!code && !quantity) continue;
-        const product = products.find(p => p.code === code || (p.barcodes ?? []).some(b => b === code) || (p.ref ?? "") === code);
-        if (!product || !Number.isFinite(quantity) || quantity <= 0 || (product.unit !== "kg" && !Number.isInteger(quantity))) { missing.push(code || "(linha sem código)"); continue; }
-        const existing = imported.find(d => d.productId === product.id);
-        if (existing) existing.quantity = String((Number(existing.quantity) || 0) + quantity);
-        else imported.push({ productId: product.id, quantity: String(quantity) });
+      setImportProgress({active:true,done:0,total:rows.length,stage:"Identificando produtos..."});
+      const byCode = new Map<string, Product>();
+      for (const p of products) {
+        byCode.set(p.code, p);
+        if (p.ref) byCode.set(p.ref, p);
+        for (const barcode of p.barcodes ?? []) byCode.set(barcode, p);
       }
-      setDrafts(old => {
-        const merged = [...old];
-        for (const item of imported) {
-          const existing = merged.find(d => d.productId === item.productId);
-          if (existing) existing.quantity = String((Number(existing.quantity.replace(",", ".")) || 0) + Number(item.quantity));
-          else merged.push(item);
+      const imported = new Map<string, number>();
+      const missing: string[] = [];
+      for (let index=0; index<rows.length; index++) {
+        const row=rows[index]!;
+        const codeKey=Object.keys(row).find(k=>["CÓDIGO","CODIGO","CÓDIGO DE BARRAS","CODIGO DE BARRAS","EAN","REF"].includes(k.trim().toUpperCase()));
+        const qtyKey=Object.keys(row).find(k=>["QUANTIDADE","QTD"].includes(k.trim().toUpperCase()));
+        const code=String(codeKey?row[codeKey]:"").trim().replace(/\.0$/,"");
+        const quantity=Number(String(qtyKey?row[qtyKey]:"").replace(",","."));
+        if(!code&&!quantity) continue;
+        const product=byCode.get(code);
+        if(!product||!Number.isFinite(quantity)||quantity<=0||(product.unit!=="kg"&&!Number.isInteger(quantity))){missing.push(code||"(linha sem código)");continue;}
+        imported.set(product.id,(imported.get(product.id)??0)+quantity);
+        if(imported.size>500) throw new Error("A nota pode conter no máximo 500 produtos distintos. A planilha possui mais produtos.");
+        if(index>0&&index%50===0){
+          setImportProgress({active:true,done:index,total:rows.length,stage:"Conferindo códigos e quantidades..."});
+          await new Promise(resolve=>window.setTimeout(resolve,0));
         }
-        return merged;
-      });
-      setMessage(imported.length ? `Importados ${imported.length} produto(s) da planilha.` : "");
-      setError(missing.length ? `Não foi possível importar ${missing.length} linha(s): ${missing.slice(0, 5).join(", ")}.` : "");
-    } catch {
-      setError("Não foi possível ler a planilha. Use o modelo disponibilizado nesta tela.");
+      }
+      setImportProgress({active:true,done:rows.length,total:rows.length,stage:"Adicionando produtos à nota..."});
+      const importedItems=Array.from(imported,([productId,quantity])=>({productId,quantity:String(quantity)}));
+      const merged=new Map(drafts.map(item=>[item.productId,{...item}]));
+      for(const item of importedItems){
+        const previous=merged.get(item.productId);
+        merged.set(item.productId,{productId:item.productId,quantity:String((Number((previous?.quantity??"0").replace(",","."))||0)+Number(item.quantity))});
+      }
+      if(merged.size>500) throw new Error("A nota pode conter no máximo 500 produtos distintos.");
+      setDrafts(Array.from(merged.values()));
+      setMessage(imported.size? `Importados ${imported.size} produto(s) distintos da planilha.`:"Nenhum produto válido foi encontrado.");
+      setError(missing.length?`Não foi possível importar ${missing.length} linha(s): ${missing.slice(0,5).join(", ")}.`:"");
+    } catch(error) {
+      setError(error instanceof Error?error.message:"Não foi possível ler a planilha. Use o modelo disponibilizado nesta tela.");
     } finally {
-      if (importInputRef.current) importInputRef.current.value = "";
+      setImportProgress({active:false,done:0,total:0,stage:""});
+      if(importInputRef.current) importInputRef.current.value="";
     }
   };
   const updateQuantity = (id: string, quantity: string) => {
@@ -259,7 +275,8 @@ function Recebimento() {
         {step === 2 && <div className="space-y-4">
           <div className="rounded-xl bg-secondary/60 p-3 text-sm">Fornecedor: <b>{supplier}</b> · CNPJ: <b>{supplierCnpj || "—"}</b></div>
           <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-border bg-secondary/40 p-3"><div className="flex items-center gap-2"><p className="text-sm font-semibold">Ação rápida</p>{quickInsert && <span className="text-[10px] font-bold tracking-wide text-emerald-600 dark:text-emerald-400">ATIVO</span>}</div><button type="button" role="switch" aria-checked={quickInsert} onClick={() => { setQuickInsert(v => !v); setProductSearch(""); setError(""); setMessage(""); }} aria-label="Ativar inserção rápida por código de barras" className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${quickInsert ? "bg-emerald-600" : "bg-muted"}`}><span className={`pointer-events-none absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-md ring-1 ring-black/10 transition-all duration-200 ${quickInsert ? "left-[22px]" : "left-0.5"}`}/></button></div>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-secondary/30 p-3"><p className="text-sm font-semibold">Planilha de importação</p><div className="flex flex-wrap gap-2"><input ref={importInputRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={e => void importProducts(e.target.files?.[0])}/><button type="button" onClick={() => importInputRef.current?.click()} className="rounded-xl bg-secondary px-4 py-2.5 text-sm font-bold text-secondary-foreground">Importar planilha</button><button type="button" onClick={downloadImportTemplate} className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-primary-foreground"><Download className="h-4 w-4"/>Baixar planilha modelo</button></div></div>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-secondary/30 p-3"><p className="text-sm font-semibold">Planilha de importação</p><div className="flex flex-wrap gap-2"><input ref={importInputRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={e => void importProducts(e.target.files?.[0])}/><button type="button" disabled={importProgress.active || savingNote} onClick={() => importInputRef.current?.click()} className="rounded-xl bg-secondary px-4 py-2.5 text-sm font-bold text-secondary-foreground disabled:opacity-50">{importProgress.active ? "Importando..." : "Importar planilha"}</button><button type="button" onClick={downloadImportTemplate} className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-primary-foreground"><Download className="h-4 w-4"/>Baixar planilha modelo</button></div></div>
+          {importProgress.active && <div role="status" className="mb-3 rounded-xl border border-primary/30 bg-primary/5 p-3"><div className="mb-2 flex items-center gap-2 text-sm font-semibold text-primary"><Loader2 className="h-4 w-4 animate-spin"/>{importProgress.stage}</div><div className="h-2 overflow-hidden rounded-full bg-secondary"><div className="h-full rounded-full bg-primary transition-all" style={{width: importProgress.total ? `${Math.round(importProgress.done/importProgress.total*100)}%` : "12%"}}/></div><p className="mt-1 text-xs text-muted-foreground">{importProgress.total ? `${importProgress.done} de ${importProgress.total} linhas analisadas` : "Preparando arquivo..."}</p></div>}
           <label className="mb-2 block text-sm font-semibold">Adicionar produto</label>
           <div className="relative"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"/><input value={productSearch} onChange={e => setProductSearch(e.target.value)} onKeyDown={handleScannerKeyDown} placeholder={quickInsert ? "Digite ou bipe o código de barras" : "Código de barras, nome ou REF"} autoComplete="off" className="field w-full pl-10 text-sm text-foreground"/></div>
           {productSearch && <div className="mt-2 overflow-hidden rounded-xl border border-border bg-background">{productSuggestions.map(p => <button key={p.id} type="button" onClick={() => addProduct(p.id)} className="flex w-full items-center gap-3 border-b border-border px-3 py-3 text-left last:border-0 hover:bg-accent"><span className="min-w-0 flex-1"><b className="block text-foreground">{p.name}</b><small className="text-muted-foreground">Código: {p.code} · REF: {p.ref || "—"}</small></span><span className="text-sm text-muted-foreground">Estoque: {p.stock}</span><b className="text-primary">+ Adicionar</b></button>)}{productSuggestions.length === 0 && <p className="p-3 text-sm text-muted-foreground">Nenhum produto encontrado.</p>}</div>}
