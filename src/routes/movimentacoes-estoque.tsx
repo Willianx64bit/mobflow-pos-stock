@@ -12,7 +12,7 @@ export const Route = createFileRoute("/movimentacoes-estoque")({
   component: MovimentacoesEstoque,
 });
 
-function localDateKey(value: string | Date) {
+function localDateStartIso(value: string) {\n  return new Date(value + "T00:00:00").toISOString();\n}\n\nfunction localDateEndIso(value: string) {\n  const date = new Date(value + "T00:00:00");\n  date.setDate(date.getDate() + 1);\n  return date.toISOString();\n}\n\nfunction localDateKey(value: string | Date) {
   const date = value instanceof Date ? value : new Date(value);
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -86,8 +86,8 @@ function MovimentacoesEstoque() {
       if (operation !== "Todas") params.set("operation", operation);
       if (direction !== "Todas") params.set("direction", direction === "Entradas" ? "in" : direction === "Saídas" ? "out" : "neutral");
       if (debouncedSearch) params.set("q", debouncedSearch);
-      if (fromDate) params.set("from", fromDate);
-      if (toDate) params.set("to", toDate);
+      if (fromDate) params.set("from", localDateStartIso(fromDate));
+      if (toDate) params.set("to", localDateEndIso(toDate));
       if (cursor) params.set("cursor", cursor);
       return params;
     };
@@ -202,8 +202,8 @@ function MovimentacoesEstoque() {
       if (operation !== "Todas") params.set("operation", operation);
       if (direction !== "Todas") params.set("direction", direction === "Entradas" ? "in" : direction === "Saídas" ? "out" : "neutral");
       if (debouncedSearch) params.set("q", debouncedSearch);
-      if (fromDate) params.set("from", fromDate);
-      if (toDate) params.set("to", toDate);
+      if (fromDate) params.set("from", localDateStartIso(fromDate));
+      if (toDate) params.set("to", localDateEndIso(toDate));
       const response = await fetch("/api/mobflow/stock-movements/list?" + params.toString(), {
         method: "GET", credentials: "same-origin", cache: "no-store",
       });
