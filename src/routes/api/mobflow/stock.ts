@@ -84,8 +84,9 @@ export async function handleMobFlowStock(request:Request){
    "INSERT INTO public.stock_movements(tenant_id,id,operation_id,operation_type,line_key,product_id,product_code,product_name,unit,quantity,total_value,stock_before,stock_after,delta,operator_profile_id,operator_snapshot,details,occurred_at,idempotency_key) SELECT $1,$2||':'||x.product_id,$3,$4,x.line_key,x.product_id,x.product_code,x.product_name,x.unit,x.quantity,x.total_value,x.stock_before,x.stock_after,x.delta,$5,$6,$7,$8,x.idempotency_key FROM jsonb_to_recordset($9::jsonb) AS x(product_id text,product_code text,product_name text,unit text,quantity numeric,total_value numeric,stock_before numeric,stock_after numeric,delta numeric,line_key text,idempotency_key uuid)",
    [identity.accountId,operationId,operationId,operationType,identity.userId,identity.displayName||identity.username,reason,now,rowsJson]
   );
+  const rowMetadata=JSON.parse(rowsJson) as Array<{eventId:string;eventKey:string}>;
   const eventRows=changes.map((x,i)=>({
-   event_id:JSON.parse(rowsJson)[i].eventId,idempotency_key:JSON.parse(rowsJson)[i].eventKey,
+   event_id:rowMetadata[i].eventId,idempotency_key:rowMetadata[i].eventKey,
    entity_id:x.p.id,delivery_mode:"automatic",entity_type:"product",sequence_offset:i+1,
    payload:{operationId,operationType,delta:x.delta,stockBefore:x.before,stockAfter:x.after,quantity:x.item.quantity,productCode:str(x.p.code,80),productName:str(x.p.name,160),unit:x.p.unit,totalValue:x.value,reason,operator:identity.displayName||identity.username,occurredAt:now,mode:x.item.mode==="set"?"definir":"somar"}
   }));
