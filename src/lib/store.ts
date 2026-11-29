@@ -568,21 +568,33 @@ function enqueueDomainCommand(domain: "sales" | "cash" | "stock", payload: Recor
     void lastDomainCommandPromise.catch((error) => console.warn("[MobFlow Neon] Operation was not confirmed:", error));
     return true;
   }
-  const tenantId = cloudAccountId ?? localStorage.getItem(OWNER_KEY);
-  if (!tenantId) return false;
+  let tenantId = cloudAccountId;
+  if (!tenantId) {
+    try { tenantId = localStorage.getItem(OWNER_KEY); } catch {}
+  }
+  if (!tenantId) {
+    // In the browser, never fall through to the local-only checkout path. Keep
+    // the cart intact and surface the missing authenticated tenant explicitly.
+    lastDomainCommandPromise = Promise.reject(new Error("Não foi possível validar a empresa no servidor. Atualize a sessão antes de finalizar a venda."));
+    void lastDomainCommandPromise.catch(() => undefined);
+    return true;
+  }
   try {
     const command = createSyncCommand({ tenantId, domain, payload });
-    // Persist synchronously before exposing the optimistic UI state.
+    // IndexedDB is the primary durable outbox. localStorage is only a recovery
+    // backup: quota exhaustion there must not prevent the IndexedDB enqueue.
     const backup = readOutboxBackup().filter((item) => item.id !== command.id);
-    if (!writeOutboxBackup([...backup, command])) return false;
+    const backupSaved = writeOutboxBackup([...backup, command]);
     lastDomainCommandPromise = syncOutbox.enqueue(command).then(async () => {
-      writeOutboxBackup(readOutboxBackup().filter((item) => item.id !== command.id));
+      if (backupSaved) {
+        writeOutboxBackup(readOutboxBackup().filter((item) => item.id !== command.id));
+      }
       if (typeof navigator !== "undefined" && !navigator.onLine) {
-        throw new Error("Sem conexão. A operação ficou pendente e ainda não foi confirmada pelo servidor.");
+        throw new Error("Sem conexão. A venda foi preservada na fila local e ainda não foi confirmada pelo servidor.");
       }
       const result = await syncNow();
       if (result.failed > 0 || result.pending > 0) {
-        throw new Error("O servidor ainda não confirmou a operação. Ela permanece na fila para nova tentativa.");
+        throw new Error("O servidor ainda não confirmou a venda. Ela permanece na fila para nova tentativa.");
       }
     });
     void lastDomainCommandPromise.catch((error) => {
@@ -590,8 +602,13 @@ function enqueueDomainCommand(domain: "sales" | "cash" | "stock", payload: Recor
     });
     return true;
   } catch (error) {
-    console.error("[MobFlow Sync] Could not create command; operation was not sent.", error);
-    return false;
+    // A preparation error is still represented by a rejected confirmation
+    // promise, so checkout cannot clear the cart or report a local-only sale.
+    lastDomainCommandPromise = Promise.reject(error instanceof Error ? error : new Error("Não foi possível preparar a fila de sincronização."));
+    void lastDomainCommandPromise.catch((reason) => {
+      console.error("[MobFlow Sync] Could not create command; operation was not sent.", reason);
+    });
+    return true;
   }
 }
 
@@ -1540,9 +1557,13 @@ export const actions = {
           checkoutCart.every((item) => state.cart.some((current) => current.productId === item.productId && current.qty === item.qty));
         if (cartIsUnchanged) set({ cart: [] }, { persist: false });
       });
-    } else {
-      // Non-browser/local fallback: retain the existing local-only behavior.
+    } else if (typeof window === "undefined") {
+      // Server-side/local fallback only. A browser checkout must never record a
+      // sale locally when its command was not durably prepared for synchronization.
       set({ products, cart: [], sales: [sale, ...state.sales], stockMovements: [...stockMovements, ...(state.stockMovements ?? [])] }, { persist: true });
+    } else {
+      lastDomainCommandPromise = Promise.reject(new Error("A venda não foi preparada para sincronização. O carrinho foi mantido; atualize a sessão e tente novamente."));
+      void lastDomainCommandPromise.catch(() => undefined);
     }
     return sale;
   },
