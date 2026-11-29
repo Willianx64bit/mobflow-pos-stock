@@ -28,6 +28,7 @@ const amount=(v:unknown,name:string,fallback?:number):number=>{
   const cents=n*100;
   const roundedCents=Math.round(cents);
   // Avoid rejecting valid two-decimal prices because of IEEE-754 floating-point noise.
+  // Normalize accepted amounts to exact cents before persisting.
   if(!Number.isFinite(n)||n<0||Math.abs(cents-roundedCents)>1e-7)fail("Valor inválido: "+name+".");
   return roundedCents/100;
 };
