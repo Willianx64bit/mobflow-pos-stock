@@ -11,7 +11,7 @@ describe("Neon stock commands",()=>{
   if(sql.includes("to_regclass"))return{rows:[{products:"products",ledger:"stock_movements",events:"mobflow_sync_events",append_fn:"fn"}]};
   if(sql.includes("FROM public.stock_movements WHERE tenant_id=$1 AND operation_id"))return{rows:[]};
   if(sql.includes("FROM public.products"))return{rows:[{id:"p1",code:"SKU",name:"Produto",unit:"un",cost:"4",price:"10",stock:"10",active:true}]};
-  if(sql.includes("UPDATE public.products"))return{rowCount:1,rows:[]};if(sql.includes("stockTransfers"))return{rowCount:1,rows:[]};return{rows:[]};
+  if(sql.includes("UPDATE public.products"))return{rowCount:1,rows:[]};if(sql.includes("UPDATE public.app_state SET state=jsonb_set"))return{rowCount:1,rows:[]};if(sql.includes("stockTransfers"))return{rowCount:1,rows:[]};return{rows:[]};
  });beginAuthenticatedTransaction.mockResolvedValue({client,identity:{userId:USER,accountId:ACCOUNT,role:"manager",username:"gerente",displayName:"Gerente",permissions:[]}});});
  afterEach(()=>{if(old===undefined)delete process.env["MOBFLOW_AUTH_PROVIDER"];else process.env["MOBFLOW_AUTH_PROVIDER"]=old;});
  it("applies an entry with stock and ledger in one commit",async()=>{
@@ -27,9 +27,35 @@ describe("Neon stock commands",()=>{
   const eventCall=client.query.mock.calls.find(c=>String(c[0]).includes("'stock_writeoff'"));
   expect(eventCall).toBeTruthy();
   const payload=JSON.parse(String(eventCall?.[1]?.[3]));
-  expect(payload).toMatchObject({operation:"upsert",stockOperation:{id:"op-writeoff",reason:"Doação",costMode:"media",donationDestination:"Instituição",number:"NF: 00010"}});
-  expect(payload.stockOperation.items[0]).toMatchObject({unitCost:7,totalCost:14,previousStock:10,newStock:8});
+  expect(payload).toMatchObject({operation:"upsert",snapshotAvailable:true,itemCount:1,operationType:"writeoff",number:"NF: 00010"});
+  expect(payload.stockOperation).toBeUndefined();
+  const snapshot=client.query.mock.calls.find(c=>String(c[0]).includes("UPDATE public.app_state SET state=jsonb_set"));
+  expect(snapshot).toBeTruthy();
+  expect(JSON.parse(String(snapshot?.[1]?.[1]))[0]).toMatchObject({id:"op-writeoff",reason:"Doação",costMode:"media",donationDestination:"Instituição",items:[{unitCost:7,totalCost:14,previousStock:10,newStock:8}]});
  });
+
+ it("persists 499 writeoff items transactionally and emits only a compact sync event",async()=>{
+  const items=Array.from({length:499},(_,index)=>({productId:"p"+index,quantity:1}));
+  client.query.mockImplementation(async(sql:string)=>{
+   if(sql.includes("to_regclass"))return{rows:[{products:"products",ledger:"stock_movements",events:"mobflow_sync_events",append_fn:"fn"}]};
+   if(sql.includes("FROM public.stock_movements WHERE tenant_id=$1 AND operation_id"))return{rows:[]};
+   if(sql.includes("FROM public.products"))return{rows:items.map((item,index)=>({id:item.productId,code:"SKU"+index,name:"Produto "+index,unit:"un",cost:"4",price:"10",stock:"10",active:true}))};
+   if(sql.includes("UPDATE public.products"))return{rowCount:1,rows:[]};
+   if(sql.includes("UPDATE public.app_state SET state=jsonb_set"))return{rowCount:1,rows:[]};
+   return{rows:[]};
+  });
+  const res=await handleMobFlowStock(req({operationId:"op-writeoff-499",idempotencyKey:KEY,operationType:"writeoff",reason:"Perda",costMode:"compra",items}));
+  expect(res.status).toBe(201);
+  const snapshot=client.query.mock.calls.find(c=>String(c[0]).includes("UPDATE public.app_state SET state=jsonb_set"));
+  expect(snapshot).toBeTruthy();
+  expect(JSON.parse(String(snapshot?.[1]?.[1]))[0].items).toHaveLength(499);
+  const eventCall=client.query.mock.calls.find(c=>String(c[0]).includes("'stock_writeoff'"));
+  const payload=JSON.parse(String(eventCall?.[1]?.[3]));
+  expect(payload).toMatchObject({snapshotAvailable:true,itemCount:499,operationType:"writeoff"});
+  expect(payload.stockOperation).toBeUndefined();
+  expect(releaseTransaction).toHaveBeenCalledWith(client,true);
+ });
+
  it("allows a writeoff to reduce stock below zero and records the exact balance",async()=>{
   const res=await handleMobFlowStock(req({operationId:"op-loss-negative",idempotencyKey:KEY,operationType:"writeoff",reason:"Perda",costMode:"compra",items:[{productId:"p1",quantity:12}]}));
   const body=await res.json();

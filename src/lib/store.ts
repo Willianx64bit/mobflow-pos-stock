@@ -561,6 +561,7 @@ type MobFlowApiBody = {
   nextCursor?: unknown;
   session?: unknown;
   data?: unknown;
+  stockWriteoffs?: unknown;
 };
 
 async function callMobFlowApi(path: string, init: RequestInit = {}) {
@@ -1548,6 +1549,9 @@ export async function clearLocalPendingOperations(): Promise<{ pending: number; 
 
 export async function applyIncrementalEvents(events: import("@/lib/sync-outbox").SyncEvent[]) {
   const previousProducts = state.products;
+  const localWriteoffDocuments = new Map((state.stockWriteoffs ?? [])
+    .filter((item) => item.document && typeof item.document === "object")
+    .map((item) => [item.id, item.document]));
   const next = applySyncEventsToState(state, events);
   const hasProductBalanceEvents = events.some((event) =>
     (event.category === "stock" || event.category === "price") && event.entity_type === "product"
@@ -1556,6 +1560,33 @@ export async function applyIncrementalEvents(events: import("@/lib/sync-outbox")
   // array for unrelated sales/cash/receiving events so they never trigger a
   // full 10k-product localStorage rewrite.
   if (!hasProductBalanceEvents) next.products = previousProducts;
+  if (events.some((event) => event.category === "stock" && event.entity_type === "stock_writeoff" && event.payload?.["snapshotAvailable"] === true)) {
+    const writeoffs = await callMobFlowApi("/api/mobflow/stock");
+    if (!writeoffs.response.ok || writeoffs.body.ok !== true || !Array.isArray(writeoffs.body.stockWriteoffs)) {
+      throw new Error("Não foi possível atualizar o histórico de baixas neste dispositivo.");
+    }
+    const remoteWriteoffs = writeoffs.body.stockWriteoffs as StockWriteoff[];
+    const remoteById = new Map(remoteWriteoffs.map((item) => [item.id, item]));
+    // A DANFE created while offline stays in the tenant-local cache. Once its
+    // stock command reaches Neon, persist the document without applying stock again.
+    for (const [id, document] of localWriteoffDocuments) {
+      const remote = remoteById.get(id);
+      if (!remote || remote.document) continue;
+      const attached = await callMobFlowApi("/api/mobflow/stock", {
+        method: "POST",
+        body: JSON.stringify({ action: "attach_writeoff_document", operationId: id, document }),
+      });
+      if (!attached.response.ok || attached.body.ok !== true) {
+        throw new Error(String(attached.body.error ?? "Não foi possível sincronizar a DANFE da baixa."));
+      }
+    }
+    next.stockWriteoffs = remoteWriteoffs.map((item) => {
+      const document = localWriteoffDocuments.get(item.id);
+      return document && !item.document
+        ? { ...item, accessKey: (document as any).accessKey, document }
+        : item;
+    });
+  }
   state = next;
   // Contact records are private master data: automatic event delivery only signals
   // that something changed. Full contact details are fetched only by the manual button.
@@ -2201,6 +2232,7 @@ export const actions = {
       return entry;
     }
     try {
+      let responseReceived = false;
       const result = await callMobFlowApi("/api/mobflow/stock", {
         method: "POST",
         body: JSON.stringify({
@@ -2209,17 +2241,21 @@ export const actions = {
           number: entry.number, items: items.map((item) => ({ productId: item.productId, quantity: item.quantity })),
         }),
       });
+      responseReceived = true;
       if (!result.response.ok || result.body.ok !== true) {
         throw new Error(String(result.body.error ?? "O Neon não confirmou a baixa."));
       }
-      await hydrateStore();
+      // A successful response confirms the transaction. A later refresh failure
+      // must not turn the committed writeoff into a retryable operation.
+      await hydrateStore().catch((refreshError) => console.warn("[MobFlow Writeoff] Atualização do histórico adiada:", refreshError));
       return entry;
     } catch (error) {
-      // Reconcile before permitting a retry: the server may have committed even
-      // if the response was lost. Never apply the stock deduction a second time.
       await hydrateStore().catch(() => undefined);
       if ((state.stockWriteoffs ?? []).some((item) => item.id === entry.id)) return entry;
       console.error("[MobFlow Writeoff]", error);
+      if (!responseReceived) {
+        throw new Error("A conexão caiu antes da confirmação. A baixa pode ter sido registrada; atualize o estoque e o histórico antes de tentar novamente para evitar uma duplicidade.");
+      }
       return false;
     }
   },
@@ -2297,9 +2333,31 @@ export const actions = {
     }
   },
   attachStockTransferDocument(id: string, document: unknown) { if (!(state.stockTransfers ?? []).some((item) => item.id === id)) return false; set({ stockTransfers: (state.stockTransfers ?? []).map((item) => item.id === id ? { ...item, document } : item) }); return true; },
-  attachStockWriteoffDocument(id: string, document: unknown) {
+  async attachStockWriteoffDocument(id: string, document: unknown) {
+    if (!id || !document || typeof document !== "object" || Array.isArray(document)) return false;
     if (!(state.stockWriteoffs ?? []).some((item) => item.id === id)) return false;
-    set({ stockWriteoffs: (state.stockWriteoffs ?? []).map((item) => item.id === id ? { ...item, document } : item) });
+    const next = (state.stockWriteoffs ?? []).map((item) => item.id === id
+      ? { ...item, accessKey: (document as any).accessKey, document }
+      : item);
+    set({ stockWriteoffs: next }, { persist: false });
+    if (isDesktopRuntime()) {
+      // Wait for the writeoff transaction if it is still being sent. Offline
+      // documents remain local and are attached after the stock event syncs.
+      if (lastDomainCommandPromise) await lastDomainCommandPromise.catch(() => undefined);
+      if (isDesktopOffline() || lastDomainCommandOffline !== false) return true;
+    }
+    const result = await callMobFlowApi("/api/mobflow/stock", {
+      method: "POST",
+      body: JSON.stringify({ action: "attach_writeoff_document", operationId: id, document }),
+    });
+    if (!result.response.ok || result.body.ok !== true) {
+      if (isDesktopRuntime()) {
+        console.warn("[MobFlow Writeoff] DANFE guardada localmente; será sincronizada com a próxima atualização:", result.body.error);
+        return true;
+      }
+      throw new Error(String(result.body.error ?? "Não foi possível salvar o documento da baixa no histórico."));
+    }
+    set({ stockWriteoffs: next }, { persist: false });
     return true;
   },
   deleteProduct(id: string) {
