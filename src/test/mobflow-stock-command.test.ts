@@ -38,9 +38,12 @@ describe("Neon stock commands",()=>{
   expect(res.status).toBe(201);
   expect(body.operation.items[0]).toMatchObject({stockBefore:10,stockAfter:-2,delta:-12});
   const update=client.query.mock.calls.find(c=>String(c[0]).includes("UPDATE public.products"));
-  expect(update?.[1]).toEqual([ACCOUNT,"p1",-2, 10]);
+  const updateRows=JSON.parse(String(update?.[1]?.[1]));
+  expect(update?.[1]?.[0]).toBe(ACCOUNT);
+  expect(updateRows[0]).toMatchObject({product_id:"p1",stock_before:10,stock_after:-2});
   const movement=client.query.mock.calls.find(c=>String(c[0]).includes("INSERT INTO public.stock_movements"));
-  expect(movement?.[1]).toContain(-2);
+  const ledgerRows=JSON.parse(String(movement?.[1]?.[8]));
+  expect(ledgerRows[0]).toMatchObject({product_id:"p1",stock_before:10,stock_after:-2,delta:-12});
   expect(releaseTransaction).toHaveBeenCalledWith(client,true);
  });
  it("allows a transfer to reduce stock below zero and publishes the negative balance incrementally",async()=>{
