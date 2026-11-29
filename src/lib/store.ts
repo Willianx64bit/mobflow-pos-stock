@@ -2228,6 +2228,16 @@ export const actions = {
         number: entry.number, items: items.map((item) => ({ productId: item.productId, quantity: item.quantity })),
       });
       if (!queued) return false;
+      const commandPromise = lastDomainCommandPromise;
+      if (!commandPromise) return false;
+      try {
+        await commandPromise;
+      } catch (error) {
+        console.error("[MobFlow Transfer] O Neon não confirmou a transferência:", error);
+        return false;
+      }
+      // The command either committed online or was safely placed in the offline outbox.
+      if (lastDomainCommandOffline === null) return false;
       const products = state.products.map((product) => {
         const item = items.find((candidate) => candidate.productId === product.id);
         return item ? { ...product, stock: item.newStock } : product;
