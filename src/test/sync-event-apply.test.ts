@@ -142,6 +142,15 @@ describe("MobFlow incremental event projection", () => {
     expect(next.stockWriteoffs).toHaveLength(0);
   });
 
+  it("accepts a compact transfer notification without embedded item details", () => {
+    const compact = event({
+      category: "stock", entity_type: "stock_transfer", entity_id: "transfer-compact",
+      payload: { operation: "upsert", snapshotAvailable: true, itemCount: 499, operationType: "transfer" },
+    });
+    const next = applySyncEventsToState(state, [compact]);
+    expect(next.stockTransfers).toHaveLength(0);
+  });
+
   it("applies promotion upserts, preserves versions and deletes idempotently", () => {
     const promotionEvent = event({
       category: "promotions", entity_type: "promotion", entity_id: "promo-1",

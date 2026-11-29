@@ -77,7 +77,28 @@ describe("Neon stock commands",()=>{
   expect(JSON.parse(String(stockEvent?.[1]?.[3]))).toMatchObject({stockBefore:10,stockAfter:-2,delta:-12});
   expect(releaseTransaction).toHaveBeenCalledWith(client,true);
  });
- it("rejects a negative quantity in a stock adjustment",async()=>{
+
+ it("persists 499 transfer items in the tenant snapshot and emits only a compact sync event",async()=>{
+  const items=Array.from({length:499},(_,index)=>({productId:"p"+index,quantity:1}));
+  client.query.mockImplementation(async(sql:string)=>{
+   if(sql.includes("to_regclass"))return{rows:[{products:"products",ledger:"stock_movements",events:"mobflow_sync_events",append_fn:"fn"}]};
+   if(sql.includes("FROM public.stock_movements WHERE tenant_id=$1 AND operation_id"))return{rows:[]};
+   if(sql.includes("FROM public.products"))return{rows:items.map((item,index)=>({id:item.productId,code:"SKU"+index,name:"Produto "+index,unit:"un",cost:"4",price:"10",stock:"10",active:true}))};
+   if(sql.includes("UPDATE public.products"))return{rowCount:1,rows:[]};
+   if(sql.includes("UPDATE public.app_state SET state=jsonb_set"))return{rowCount:1,rows:[]};
+   return{rows:[]};
+  });
+  const res=await handleMobFlowStock(req({operationId:"op-transfer-499",idempotencyKey:KEY,operationType:"transfer",reason:"Transferência",destinationName:"Loja B",costMode:"compra",items}));
+  expect(res.status).toBe(201);
+  const snapshot=client.query.mock.calls.find(c=>String(c[0]).includes("UPDATE public.app_state SET state=jsonb_set")&&String(c[0]).includes("stockTransfers"));
+  expect(snapshot).toBeTruthy();
+  expect(JSON.parse(String(snapshot?.[1]?.[1]))[0].items).toHaveLength(499);
+  const eventCall=client.query.mock.calls.find(c=>String(c[0]).includes("'stock_transfer'"));
+  const payload=JSON.parse(String(eventCall?.[1]?.[3]));
+  expect(payload).toMatchObject({operation:"upsert",snapshotAvailable:true,itemCount:499,operationType:"transfer"});
+  expect(payload.stockOperation).toBeUndefined();
+ });
+\n it("rejects a negative quantity in a stock adjustment",async()=>{
   const res=await handleMobFlowStock(req({operationId:"op-negative-count",idempotencyKey:KEY,operationType:"adjustment",reason:"Balanço",items:[{productId:"p1",quantity:-1,mode:"set"}]}));
   expect(res.status).toBe(400);
   expect(client.query.mock.calls.some(c=>String(c[0]).includes("UPDATE public.products"))).toBe(false);

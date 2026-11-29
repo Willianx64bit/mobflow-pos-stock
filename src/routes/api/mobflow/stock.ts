@@ -13,32 +13,34 @@ const money=(v:number)=>Math.round((v+Number.EPSILON)*100)/100;
 function stableUuid(v:string){const b=createHash("sha256").update(v).digest().subarray(0,16);b[6]=((b[6]??0)&15)|0x50;b[8]=((b[8]??0)&0x3f)|0x80;const h=b.toString("hex");return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`;}
 function errorResponse(e:unknown){if(e instanceof StockError)return Response.json({ok:false,error:e.message,code:e.code},{status:e.status});if(e instanceof ApiAuthError)return jsonError(e);const code=typeof e==="object"&&e&&"code"in e?String((e as {code:unknown}).code):"";if(code==="23505")return Response.json({ok:false,error:"Esta movimentação já foi registrada.",code:"duplicate_operation"},{status:409});if(code==="23503"||code==="23514")return Response.json({ok:false,error:"A movimentação não atende às regras do estoque.",code:"stock_constraint"},{status:409});return jsonError(e);}
 async function schema(client:any){const r=await client.query("SELECT to_regclass('public.products')::text AS products,to_regclass('public.stock_movements')::text AS ledger,to_regclass('public.mobflow_sync_events')::text AS events,to_regprocedure('public.mobflow_append_sync_event(uuid,uuid,text,text,text,text,jsonb)')::text AS append_fn");if(Object.values(r.rows[0]??{}).some(v=>!v))fail("Estrutura relacional do estoque ainda não está pronta.",503,"stock_schema_not_ready");}
-async function readStockWriteoffs(request:Request){
+async function readStockHistory(request:Request){
  const tx=await beginAuthenticatedTransaction(request);
  try{
-  const result=await tx.client.query("SELECT CASE WHEN jsonb_typeof(state->'stockWriteoffs')='array' THEN state->'stockWriteoffs' ELSE '[]'::jsonb END AS stock_writeoffs FROM public.app_state WHERE owner_id=$1 LIMIT 1",[tx.identity.accountId]);
+  const result=await tx.client.query("SELECT CASE WHEN jsonb_typeof(state->'stockWriteoffs')='array' THEN state->'stockWriteoffs' ELSE '[]'::jsonb END AS stock_writeoffs,CASE WHEN jsonb_typeof(state->'stockTransfers')='array' THEN state->'stockTransfers' ELSE '[]'::jsonb END AS stock_transfers FROM public.app_state WHERE owner_id=$1 LIMIT 1",[tx.identity.accountId]);
   const stockWriteoffs=result.rows[0]?.stock_writeoffs??[];
+  const stockTransfers=result.rows[0]?.stock_transfers??[];
   await releaseTransaction(tx.client,true);
-  return Response.json({ok:true,stockWriteoffs});
+  return Response.json({ok:true,stockWriteoffs,stockTransfers});
  }catch(error){await releaseTransaction(tx.client,false).catch(()=>undefined);return errorResponse(error);}
 }
-async function persistWriteoffDocument(request:Request,body:Input){
+async function persistStockDocument(request:Request,body:Input,kind:"writeoff"|"transfer"){
  const operationId=str(body.operationId,100),document=body.document;
- if(!operationId||!document||typeof document!=="object"||Array.isArray(document))fail("Documento da baixa inválido.");
+ if(!operationId||!document||typeof document!=="object"||Array.isArray(document))fail("Documento da operação inválido.");
  const serialized=JSON.stringify(document);
- if(Buffer.byteLength(serialized,"utf8")>1_000_000)fail("Documento da baixa excede o tamanho permitido.",413,"writeoff_document_too_large");
+ if(Buffer.byteLength(serialized,"utf8")>1_000_000)fail("Documento da operação excede o tamanho permitido.",413,"stock_document_too_large");
+ const collection=kind==="transfer"?"stockTransfers":"stockWriteoffs";
  const tx=await beginAuthenticatedTransaction(request);
  try{
   const {client,identity}=tx;
   if(!(identity.role==="manager"||(identity.role==="pdv"&&Array.isArray(identity.permissions)&&identity.permissions.includes("Operações"))))fail("Usuário sem permissão para anexar o documento.",403,"permission_denied");
   await client.query("INSERT INTO public.app_state(owner_id,state) VALUES($1,'{}'::jsonb) ON CONFLICT(owner_id) DO NOTHING",[identity.accountId]);
   const saved=await client.query(
-   "UPDATE public.app_state s SET state=jsonb_set(COALESCE(s.state,'{}'::jsonb),'{stockWriteoffs}',(SELECT COALESCE(jsonb_agg(CASE WHEN entry.item->>'id'=$2 THEN entry.item || jsonb_build_object('accessKey',($3::jsonb)->'accessKey','document',$3::jsonb) ELSE entry.item END ORDER BY entry.ordinality),'[]'::jsonb) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.state->'stockWriteoffs')='array' THEN s.state->'stockWriteoffs' ELSE '[]'::jsonb END) WITH ORDINALITY AS entry(item,ordinality)),true),updated_at=now() WHERE s.owner_id=$1 AND EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.state->'stockWriteoffs')='array' THEN s.state->'stockWriteoffs' ELSE '[]'::jsonb END) AS existing(item) WHERE existing.item->>'id'=$2)",
-   [identity.accountId,operationId,serialized]
+   "UPDATE public.app_state s SET state=jsonb_set(COALESCE(s.state,'{}'::jsonb),ARRAY[$4]::text[],(SELECT COALESCE(jsonb_agg(CASE WHEN entry.item->>'id'=$2 THEN entry.item || jsonb_build_object('accessKey',($3::jsonb)->'accessKey','document',$3::jsonb) ELSE entry.item END ORDER BY entry.ordinality),'[]'::jsonb) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.state->$4)='array' THEN s.state->$4 ELSE '[]'::jsonb END) WITH ORDINALITY AS entry(item,ordinality)),true),updated_at=now() WHERE s.owner_id=$1 AND EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.state->$4)='array' THEN s.state->$4 ELSE '[]'::jsonb END) AS existing(item) WHERE existing.item->>'id'=$2)",
+   [identity.accountId,operationId,serialized,collection]
   );
-  if(saved.rowCount!==1)fail("A baixa não foi encontrada no histórico da empresa.",404,"writeoff_not_found");
+  if(saved.rowCount!==1)fail(kind==="transfer"?"A transferência não foi encontrada no histórico da empresa.":"A baixa não foi encontrada no histórico da empresa.",404,kind+"_not_found");
   await releaseTransaction(client,true);
-  return Response.json({ok:true,operationId});
+  return Response.json({ok:true,operationId,kind});
  }catch(error){await releaseTransaction(tx.client,false).catch(()=>undefined);throw error;}
 }
 export async function handleMobFlowStock(request:Request){
@@ -46,7 +48,7 @@ export async function handleMobFlowStock(request:Request){
  let tx:Awaited<ReturnType<typeof beginAuthenticatedTransaction>>|null=null;
  try{
   const body=await request.json().catch(()=>null) as Input|null;if (!body || typeof body !== "object") return Response.json({ ok: false, error: "Solicitação inválida.", code: "invalid_stock_operation" }, { status: 400 });
-  if(body.action==="attach_writeoff_document"){try{return await persistWriteoffDocument(request,body);}catch(error){return errorResponse(error);}}
+  if(body.action==="attach_writeoff_document"||body.action==="attach_transfer_document"){try{return await persistStockDocument(request,body,body.action==="attach_transfer_document"?"transfer":"writeoff");}catch(error){return errorResponse(error);}}
   const operationId=str(body.operationId,100),operationType=body.operationType as Operation,reason=str(body.reason,500);
   if(!operationId||!uuid(body.idempotencyKey)||!["adjustment","writeoff","entry","transfer"].includes(String(operationType))||!reason)fail("Identificação, tipo ou motivo inválido.");
   if(!Array.isArray(body.items)||body.items.length<1||body.items.length>10000)fail("Itens inválidos.");
@@ -106,10 +108,11 @@ export async function handleMobFlowStock(request:Request){
   if(operationType==="transfer") {
    const transfer={id:operationId,number:writeoffNumber||("TR: "+operationId.slice(-6)),date:now,reason:"Transferência de produtos, Vendas",destinationName,destinationDocument:str(body.destinationDocument,32)||undefined,destinationPhone:str(body.destinationPhone,32)||undefined,destinationStreet:str(body.destinationStreet,160)||undefined,destinationNumber:str(body.destinationNumber,30)||undefined,destinationCep:str(body.destinationCep,16)||undefined,destinationNeighborhood:str(body.destinationNeighborhood,100)||undefined,destinationCity:str(body.destinationCity,100)||undefined,destinationState:str(body.destinationState,2)||undefined,costMode,operator:identity.displayName||identity.username,items:changes.map(x=>({productId:x.p.id,code:str(x.p.code,80),ref:undefined,name:str(x.p.name,160),unit:x.p.unit,quantity:x.item.quantity,previousStock:x.before,newStock:x.after,costMode,unitCost:x.unitValue,totalCost:x.value}))};
    await client.query("INSERT INTO public.app_state(owner_id,state) VALUES($1,'{}'::jsonb) ON CONFLICT(owner_id) DO NOTHING",[identity.accountId]);
-   const transferSaved=await client.query("UPDATE public.app_state SET state=jsonb_set(COALESCE(state,'{}'::jsonb),'{stockTransfers}',COALESCE(state->'stockTransfers','[]'::jsonb)||$2::jsonb,true),updated_at=now() WHERE owner_id=$1",[identity.accountId,JSON.stringify([transfer])]);
+   const transferSaved=await client.query("UPDATE public.app_state SET state=jsonb_set(COALESCE(state,'{}'::jsonb),'{stockTransfers}',COALESCE(CASE WHEN jsonb_typeof(state->'stockTransfers')='array' THEN state->'stockTransfers' ELSE '[]'::jsonb END,'[]'::jsonb)||$2::jsonb,true),updated_at=now() WHERE owner_id=$1",[identity.accountId,JSON.stringify([transfer])]);
    if(transferSaved.rowCount!==1)fail("Não foi possível gravar o destino da transferência.",409,"transfer_state_not_found");
-   const publicProjection={id:operationId,number:transfer.number,date:now,reason:transfer.reason,destinationName,costMode,operator:transfer.operator,items:transfer.items.map(x=>({productId:x.productId,code:x.code,name:x.name,unit:x.unit,quantity:x.quantity,previousStock:x.previousStock,newStock:x.newStock,costMode:x.costMode,unitCost:x.unitCost,totalCost:x.totalCost}))};
-   await client.query("SELECT public.mobflow_append_sync_event($1::uuid,$2::uuid,'stock','manual','stock_transfer',$3,$4::jsonb)",[randomUUID(),stableUuid(identity.accountId+":stock-transfer-event:"+body.idempotencyKey),operationId,JSON.stringify({operation:"upsert",stockOperation:publicProjection,privateDetailsAvailable:true})]);
+   // The full destination and item details stay in the authenticated tenant snapshot.
+   // Realtime carries only a compact signal, just like large stock writeoffs.
+   await client.query("SELECT public.mobflow_append_sync_event($1::uuid,$2::uuid,'stock','manual','stock_transfer',$3,$4::jsonb)",[randomUUID(),stableUuid(identity.accountId+":stock-transfer-event:"+body.idempotencyKey),operationId,JSON.stringify({operation:"upsert",snapshotAvailable:true,itemCount:transfer.items.length,operationType:"transfer",number:transfer.number})]);
   }
   if(operationType==="writeoff") {
    const projection={id:operationId,number:writeoffNumber||("NF: "+operationId.slice(-5)),date:now,reason,costMode,donationDestination:reason==="Doação"?donationDestination:undefined,operator:identity.displayName||identity.username,items:changes.map(x=>({productId:x.p.id,code:str(x.p.code,80),name:str(x.p.name,160),unit:x.p.unit,quantity:x.item.quantity,previousStock:x.before,newStock:x.after,costMode,unitCost:x.unitValue,totalCost:x.value}))};
@@ -123,4 +126,4 @@ export async function handleMobFlowStock(request:Request){
   return Response.json({ok:true,replayed:false,operation:{id:operationId,type:operationType,items:changes.map(x=>({productId:x.p.id,quantity:x.item.quantity,stockBefore:x.before,stockAfter:x.after,delta:x.delta}))}},{status:201});
  }catch(e){if(tx)await releaseTransaction(tx.client,false).catch(()=>undefined);return errorResponse(e);}
 }
-export const Route=createFileRoute("/api/mobflow/stock")({server:{handlers:{GET:({request})=>readStockWriteoffs(request),POST:({request})=>handleMobFlowStock(request)}}});
+export const Route=createFileRoute("/api/mobflow/stock")({server:{handlers:{GET:({request})=>readStockHistory(request),POST:({request})=>handleMobFlowStock(request)}}});

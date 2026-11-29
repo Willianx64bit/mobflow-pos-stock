@@ -1552,44 +1552,55 @@ export async function applyIncrementalEvents(events: import("@/lib/sync-outbox")
   const localWriteoffDocuments = new Map((state.stockWriteoffs ?? [])
     .filter((item) => item.document && typeof item.document === "object")
     .map((item) => [item.id, item.document]));
+  const localTransferDocuments = new Map((state.stockTransfers ?? [])
+    .filter((item) => item.document && typeof item.document === "object")
+    .map((item) => [item.id, item.document]));
   const next = applySyncEventsToState(state, events);
   const hasProductBalanceEvents = events.some((event) =>
     (event.category === "stock" || event.category === "price") && event.entity_type === "product"
   );
-  // The event reducer starts with a shallow catalog copy. Preserve the original
-  // array for unrelated sales/cash/receiving events so they never trigger a
-  // full 10k-product localStorage rewrite.
   if (!hasProductBalanceEvents) next.products = previousProducts;
-  if (events.some((event) => event.category === "stock" && event.entity_type === "stock_writeoff" && event.payload?.["snapshotAvailable"] === true)) {
-    const writeoffs = await callMobFlowApi("/api/mobflow/stock");
-    if (!writeoffs.response.ok || writeoffs.body.ok !== true || !Array.isArray(writeoffs.body.stockWriteoffs)) {
-      throw new Error("Não foi possível atualizar o histórico de baixas neste dispositivo.");
+  const hasWriteoffSnapshot = events.some((event) => event.category === "stock" && event.entity_type === "stock_writeoff" && event.payload?.["snapshotAvailable"] === true);
+  const hasTransferSnapshot = events.some((event) => event.category === "stock" && event.entity_type === "stock_transfer" && event.payload?.["snapshotAvailable"] === true);
+  if (hasWriteoffSnapshot || hasTransferSnapshot) {
+    const history = await callMobFlowApi("/api/mobflow/stock");
+    if (!history.response.ok || history.body.ok !== true ||
+        (hasWriteoffSnapshot && !Array.isArray(history.body.stockWriteoffs)) ||
+        (hasTransferSnapshot && !Array.isArray(history.body.stockTransfers))) {
+      throw new Error("Não foi possível atualizar o histórico de movimentações neste dispositivo.");
     }
-    const remoteWriteoffs = writeoffs.body.stockWriteoffs as StockWriteoff[];
-    const remoteById = new Map(remoteWriteoffs.map((item) => [item.id, item]));
-    // A DANFE created while offline stays in the tenant-local cache. Once its
-    // stock command reaches Neon, persist the document without applying stock again.
+    const remoteWriteoffs = (Array.isArray(history.body.stockWriteoffs) ? history.body.stockWriteoffs : []) as StockWriteoff[];
+    const remoteTransfers = (Array.isArray(history.body.stockTransfers) ? history.body.stockTransfers : []) as StockTransfer[];
+    const remoteWriteoffsById = new Map(remoteWriteoffs.map((item) => [item.id, item]));
+    const remoteTransfersById = new Map(remoteTransfers.map((item) => [item.id, item]));
     for (const [id, document] of localWriteoffDocuments) {
-      const remote = remoteById.get(id);
+      const remote = remoteWriteoffsById.get(id);
       if (!remote || remote.document) continue;
       const attached = await callMobFlowApi("/api/mobflow/stock", {
         method: "POST",
         body: JSON.stringify({ action: "attach_writeoff_document", operationId: id, document }),
       });
-      if (!attached.response.ok || attached.body.ok !== true) {
-        throw new Error(String(attached.body.error ?? "Não foi possível sincronizar a DANFE da baixa."));
-      }
+      if (!attached.response.ok || attached.body.ok !== true) throw new Error(String(attached.body.error ?? "Não foi possível sincronizar a DANFE da baixa."));
     }
-    next.stockWriteoffs = remoteWriteoffs.map((item) => {
+    for (const [id, document] of localTransferDocuments) {
+      const remote = remoteTransfersById.get(id);
+      if (!remote || remote.document) continue;
+      const attached = await callMobFlowApi("/api/mobflow/stock", {
+        method: "POST",
+        body: JSON.stringify({ action: "attach_transfer_document", operationId: id, document }),
+      });
+      if (!attached.response.ok || attached.body.ok !== true) throw new Error(String(attached.body.error ?? "Não foi possível sincronizar a DANFE da transferência."));
+    }
+    if (hasWriteoffSnapshot) next.stockWriteoffs = remoteWriteoffs.map((item) => {
       const document = localWriteoffDocuments.get(item.id);
-      return document && !item.document
-        ? { ...item, accessKey: (document as any).accessKey, document }
-        : item;
+      return document && !item.document ? { ...item, accessKey: (document as any).accessKey, document } : item;
+    });
+    if (hasTransferSnapshot) next.stockTransfers = remoteTransfers.map((item) => {
+      const document = localTransferDocuments.get(item.id);
+      return document && !item.document ? { ...item, accessKey: (document as any).accessKey, document } : item;
     });
   }
   state = next;
-  // Contact records are private master data: automatic event delivery only signals
-  // that something changed. Full contact details are fetched only by the manual button.
   if (events.some((event) => event.category === "settings" && event.entity_type === "company_settings")) {
     const privateData = await loadPrivateData([]);
     state = { ...state, settings: { ...state.settings, ...privateData.settings } };
@@ -1601,8 +1612,7 @@ export async function applyIncrementalEvents(events: import("@/lib/sync-outbox")
     if (changedProductIds.length) {
       const changedIds = new Set(changedProductIds);
       persistLocalState({ catalog: "balances", productUpdates: next.products.filter((product) => changedIds.has(product.id)) });
-    }
-    else persistLocalState();
+    } else persistLocalState();
   } catch {}
   listeners.forEach((listener) => listener());
 }
@@ -2332,7 +2342,31 @@ export const actions = {
       return false;
     }
   },
-  attachStockTransferDocument(id: string, document: unknown) { if (!(state.stockTransfers ?? []).some((item) => item.id === id)) return false; set({ stockTransfers: (state.stockTransfers ?? []).map((item) => item.id === id ? { ...item, document } : item) }); return true; },
+  async attachStockTransferDocument(id: string, document: unknown) {
+    if (!id || !document || typeof document !== "object" || Array.isArray(document)) return false;
+    if (!(state.stockTransfers ?? []).some((item) => item.id === id)) return false;
+    const next = (state.stockTransfers ?? []).map((item) => item.id === id
+      ? { ...item, accessKey: (document as any).accessKey, document }
+      : item);
+    set({ stockTransfers: next }, { persist: false });
+    if (isDesktopRuntime()) {
+      if (lastDomainCommandPromise) await lastDomainCommandPromise.catch(() => undefined);
+      if (isDesktopOffline() || lastDomainCommandOffline !== false) return true;
+    }
+    const result = await callMobFlowApi("/api/mobflow/stock", {
+      method: "POST",
+      body: JSON.stringify({ action: "attach_transfer_document", operationId: id, document }),
+    });
+    if (!result.response.ok || result.body.ok !== true) {
+      if (isDesktopRuntime()) {
+        console.warn("[MobFlow Transfer] DANFE guardada localmente; será sincronizada com a próxima atualização:", result.body.error);
+        return true;
+      }
+      throw new Error(String(result.body.error ?? "Não foi possível salvar a DANFE da transferência no histórico."));
+    }
+    set({ stockTransfers: next }, { persist: false });
+    return true;
+  },
   async attachStockWriteoffDocument(id: string, document: unknown) {
     if (!id || !document || typeof document !== "object" || Array.isArray(document)) return false;
     if (!(state.stockWriteoffs ?? []).some((item) => item.id === id)) return false;
