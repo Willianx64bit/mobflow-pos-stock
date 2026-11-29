@@ -405,6 +405,7 @@ export function LoginScreen({ onLogin, onClose, mode = "empresa" }: { onLogin: (
         if (mode === "pdv") sessionStorage.setItem("mobflow-pdv-authorized", "1");
         sessionStorage.setItem("mobflow-role", validation.profile.role);
         sessionStorage.setItem("mobflow-username", validation.profile.username);
+        sessionStorage.setItem("mobflow-display-name", validation.profile.display_name || validation.profile.username);
         const savedPermissions = Array.isArray(validation.profile.permissions)
           ? validation.profile.permissions
           : (validation.profile.role === "manager" ? ["PDV", "Conferência", "Validade", "Fiado", "Gerência"] : ["PDV", "Conferência"]);
