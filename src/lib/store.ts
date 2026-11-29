@@ -444,6 +444,7 @@ type MobFlowApiBody = {
   nextCursor?: unknown;
   session?: unknown;
   data?: unknown;
+  stockWriteoffs?: unknown;
 };
 
 async function callMobFlowApi(path: string, init: RequestInit = {}) {
@@ -1246,6 +1247,13 @@ export async function applyIncrementalEvents(events: import("@/lib/sync-outbox")
     return contact;
   }))).filter((contact): contact is BusinessContact => contact !== null);
   const next = applySyncEventsToState(state, events);
+  if (events.some((event) => event.category === "stock" && event.entity_type === "stock_writeoff" && event.payload?.["snapshotAvailable"] === true)) {
+    const writeoffs = await callMobFlowApi("/api/mobflow/stock");
+    if (!writeoffs.response.ok || writeoffs.body.ok !== true || !Array.isArray(writeoffs.body.stockWriteoffs)) {
+      throw new Error("Não foi possível atualizar o histórico de baixas neste dispositivo.");
+    }
+    next.stockWriteoffs = writeoffs.body.stockWriteoffs as StockWriteoff[];
+  }
   if (refreshedContacts.length) {
     const contacts = [...(next.contacts ?? [])];
     for (const contact of refreshedContacts) {
