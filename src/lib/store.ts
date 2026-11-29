@@ -1557,7 +1557,7 @@ export const actions = {
       // Server-side/local fallback only. A browser checkout must never record a
       // sale locally when its command was not durably prepared for synchronization.
       set({ products, cart: [], sales: [sale, ...state.sales], stockMovements: [...stockMovements, ...(state.stockMovements ?? [])] }, { persist: true });
-    } else {
+    } else if (!queued) {
       lastDomainCommandPromise = Promise.reject(new Error("A venda não foi preparada para sincronização. O carrinho foi mantido; atualize a sessão e tente novamente."));
       void lastDomainCommandPromise.catch(() => undefined);
     }
