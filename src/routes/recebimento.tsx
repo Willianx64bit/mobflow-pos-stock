@@ -165,15 +165,13 @@ function Recebimento() {
       }
       setImportProgress({active:true,done:rows.length,total:rows.length,stage:"Adicionando produtos à nota..."});
       const importedItems=Array.from(imported,([productId,quantity])=>({productId,quantity:String(quantity)}));
-      setDrafts(old=>{
-        const merged=new Map(old.map(item=>[item.productId,{...item}]));
-        for(const item of importedItems){
-          const previous=merged.get(item.productId);
-          merged.set(item.productId,{productId:item.productId,quantity:String((Number((previous?.quantity??"0").replace(",","."))||0)+Number(item.quantity))});
-        }
-        if(merged.size>500) throw new Error("A nota pode conter no máximo 500 produtos distintos.");
-        return Array.from(merged.values());
-      });
+      const merged=new Map(drafts.map(item=>[item.productId,{...item}]));
+      for(const item of importedItems){
+        const previous=merged.get(item.productId);
+        merged.set(item.productId,{productId:item.productId,quantity:String((Number((previous?.quantity??"0").replace(",","."))||0)+Number(item.quantity))});
+      }
+      if(merged.size>500) throw new Error("A nota pode conter no máximo 500 produtos distintos.");
+      setDrafts(Array.from(merged.values()));
       setMessage(imported.size? `Importados ${imported.size} produto(s) distintos da planilha.`:"Nenhum produto válido foi encontrado.");
       setError(missing.length?`Não foi possível importar ${missing.length} linha(s): ${missing.slice(0,5).join(", ")}.`:"");
     } catch(error) {
