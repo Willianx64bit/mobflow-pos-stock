@@ -1,5 +1,5 @@
 name: Build MobFlow Windows EXE
-# Build Windows EXE after desktop runtime initialization fix.
+# Build Windows EXE with confirmed online sales status and stable seller identity in personal history.
 
 on:
   workflow_dispatch:
