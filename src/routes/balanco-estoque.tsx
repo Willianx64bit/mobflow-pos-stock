@@ -350,7 +350,7 @@ function BalancoEstoque() {
             <button type="button" onClick={() => {
               if (!drafts.length) { setError("Adicione pelo menos um produto ao balanço."); return; }
               for (const draft of drafts) {
-                const product = products.find((p) => p.id === draft.productId);
+                const product = productsById.get(draft.productId);
                 const value = Number(draft.quantity.trim().replace(",", "."));
                 if (!draft.quantity.trim() || !product || !Number.isFinite(value) || value < 0 || (product.unit !== "kg" && !Number.isInteger(value))) {
                   setError("Confira as quantidades de todos os produtos antes de continuar."); return;
@@ -373,7 +373,7 @@ function BalancoEstoque() {
                   <th className="px-3 py-3 text-left">Produto</th><th className="px-3 py-3 text-center">Saldo atual</th><th className="px-3 py-3 text-center">Qtd. informada</th><th className="px-3 py-3 text-center">Diferença</th><th className="px-3 py-3 text-right">Valor de custo</th>
                 </tr></thead>
                 <tbody>{drafts.map((draft) => {
-                  const product = products.find((p) => p.id === draft.productId);
+                  const product = productsById.get(draft.productId);
                   if (!product) return null;
                   const value = Number(draft.quantity.trim().replace(",", ".")) || 0;
                   const nextStock = draft.mode === "somar" ? product.stock + value : value;
