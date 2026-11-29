@@ -38,6 +38,11 @@ export async function handleMobFlowReceiving(request: Request) {
       if (!conference || typeof conference["id"] !== "string" || typeof conference["receivingId"] !== "string" || !conference["receivingId"]) {
         return Response.json({ok:false,error:"Conferência de recebimento inválida."},{status:400});
       }
+      const conferenceCounts = conference["counts"] && typeof conference["counts"] === "object" && !Array.isArray(conference["counts"]) ? Object.keys(conference["counts"] as object) : [];
+      const conferenceExtras = conference["extraCounts"] && typeof conference["extraCounts"] === "object" && !Array.isArray(conference["extraCounts"]) ? Object.keys(conference["extraCounts"] as object) : [];
+      if (new Set([...conferenceCounts,...conferenceExtras]).size > 500) {
+        return Response.json({ok:false,error:"A conferência pode conter até 500 produtos distintos."},{status:400});
+      }
       transaction = await beginAuthenticatedTransaction(request);
       const client = transaction.client;
       const row = await client.query<{state:Record<string,unknown>}>("SELECT state FROM public.app_state WHERE owner_id=$1 FOR UPDATE",[transaction.identity.accountId]);
