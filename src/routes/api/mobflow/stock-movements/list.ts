@@ -102,8 +102,8 @@ export const Route = createFileRoute("/api/mobflow/stock-movements/list")({
                 COALESCE(product_code, '') ILIKE '%' || $4 || '%' OR
                 COALESCE(operator_snapshot, '') ILIKE '%' || $4 || '%' OR
                 COALESCE(details, '') ILIKE '%' || $4 || '%')
-              AND ($5::date IS NULL OR occurred_at >= $5::timestamptz)
-              AND ($6::date IS NULL OR occurred_at < $6::timestamptz)
+              AND ($5::timestamptz IS NULL OR occurred_at >= $5::timestamptz)
+              AND ($6::timestamptz IS NULL OR occurred_at < $6::timestamptz)
               AND ($7::timestamptz IS NULL OR (occurred_at, id) < ($7::timestamptz, $8::text))
             ORDER BY occurred_at DESC, id DESC
             LIMIT $9`,
