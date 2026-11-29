@@ -98,7 +98,8 @@ describe("Neon stock commands",()=>{
   expect(payload).toMatchObject({operation:"upsert",snapshotAvailable:true,itemCount:499,operationType:"transfer"});
   expect(payload.stockOperation).toBeUndefined();
  });
-\n it("rejects a negative quantity in a stock adjustment",async()=>{
+
+ it("rejects a negative quantity in a stock adjustment",async()=>{
   const res=await handleMobFlowStock(req({operationId:"op-negative-count",idempotencyKey:KEY,operationType:"adjustment",reason:"Balanço",items:[{productId:"p1",quantity:-1,mode:"set"}]}));
   expect(res.status).toBe(400);
   expect(client.query.mock.calls.some(c=>String(c[0]).includes("UPDATE public.products"))).toBe(false);
