@@ -1005,6 +1005,7 @@ export async function hydrateStore() {
       const localContacts = [...(state.contacts ?? [])];
       const localProducts = [...(state.products ?? [])];
       const localCart = [...(state.cart ?? [])];
+      const localStockMovements = [...(state.stockMovements ?? [])].slice(0, 50);
       const sameOwner = true;
 
       // Product catalog is fetched separately after the core application state is ready.
@@ -1043,10 +1044,13 @@ export async function hydrateStore() {
         // Show the last tenant-scoped catalog immediately (including offline cache).
         // The authoritative Neon catalog is reconciled in the background below.
         state.products = localProducts;
+        // Keep only the last 50 locally cached movements for offline viewing.
+        // The complete history is fetched from the paginated Neon endpoint by its screen.
+        state.stockMovements = localStockMovements;
         // Preserve the local cart draft while its product catalog is refreshed.
         state.cart = localCart;
         lastCloudUpdatedAt = stateResult.body.updatedAt ?? null;
-        lastSyncedState = cloneCloudSnapshot(remote);
+        lastSyncedState = { ...cloneCloudSnapshot(remote), stockMovements: localStockMovements };
       } else {
         state = emptyState();
         lastCloudUpdatedAt = null;
