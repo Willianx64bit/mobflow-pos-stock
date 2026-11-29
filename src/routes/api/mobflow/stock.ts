@@ -91,7 +91,7 @@ export async function handleMobFlowStock(request:Request){
   );
   const rowMetadata=JSON.parse(rowsJson) as Array<{eventId:string;eventKey:string}>;
   const eventRows: Array<{event_id:string;idempotency_key:string;entity_id:string;delivery_mode:"automatic"|"manual";entity_type:string;sequence_offset:number;payload:Record<string,unknown>}> = changes.map((x,i)=>({
-   event_id:rowMetadata[i].eventId,idempotency_key:rowMetadata[i].eventKey,
+   event_id:rowMetadata[i]!.eventId,idempotency_key:rowMetadata[i]!.eventKey,
    entity_id:x.p.id,delivery_mode:"automatic",entity_type:"product",sequence_offset:i+1,
    payload:{operationId,operationType,delta:x.delta,stockBefore:x.before,stockAfter:x.after,quantity:x.item.quantity,productCode:str(x.p.code,80),productName:str(x.p.name,160),unit:x.p.unit,totalValue:x.value,reason,operator:identity.displayName||identity.username,occurredAt:now,mode:x.item.mode==="set"?"definir":"somar"}
   }));
