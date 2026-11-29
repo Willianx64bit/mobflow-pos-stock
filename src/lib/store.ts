@@ -356,8 +356,15 @@ function mergeConcurrentState(base: State | null, local: State, remote: State): 
   };
 }
 
+function limitStockMovementCache(movements: StockMovement[] = []) {
+  return [...movements]
+    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime() || b.id.localeCompare(a.id))
+    .slice(0, 50);
+}
+
 function persistLocalState() {
   try {
+    state.stockMovements = limitStockMovementCache(state.stockMovements ?? []);
     localStorage.setItem(activeStateKey, JSON.stringify(catalogStorageReady ? { ...state, products: [] } : state));
   } catch {}
 }
@@ -429,6 +436,7 @@ function load() {
     // last verified catalog visible while Neon is being reached or offline.
     state.products = state.products.map((p) => ({ ...p, unit: normalizeProductUnit(p.unit) }));
     normalizeState();
+    persistLocalState();
   } catch {}
 }
 function normalizeState() {
@@ -446,14 +454,17 @@ function normalizeState() {
   state.stockTransfers = Array.isArray(state.stockTransfers) ? state.stockTransfers : [];
   state.promotions = Array.isArray(state.promotions) ? state.promotions : [];
   state.suppliers = Array.isArray(state.suppliers) ? state.suppliers : [];
-  state.stockMovements = Array.isArray(state.stockMovements) ? state.stockMovements : [];
+  state.stockMovements = limitStockMovementCache(Array.isArray(state.stockMovements) ? state.stockMovements : []);
+  // A non-empty local cache is the latest ledger page. Do not rebuild older
+  // legacy candidates from every sale/adjustment and let them displace real rows.
+  const hasCachedMovementHistory = state.stockMovements.length > 0;
   // Build a read-only bridge for historical operations created before the ledger existed.
   // Legacy rows are explicitly marked so they never participate in stock delta reconciliation.
   const knownMovementIds = new Set(state.stockMovements.map((movement) => movement.id));
   const hasRelationalLegacyMovement = (operationId: string, productId: string) =>
     state.stockMovements.some((movement) => movement.operationId === operationId && movement.productId === productId);
   const legacyCandidates: StockMovement[] = [];
-  for (const sale of state.sales) {
+  for (const sale of hasCachedMovementHistory ? [] : state.sales) {
     if (state.stockMovements.some((movement) => movement.operationId === sale.id && !movement.legacy)) continue;
     (sale.items ?? []).forEach((item, index) => {
       const product = state.products.find((p) => p.id === item.productId) ?? state.products.find((p) => p.name.trim().toLocaleLowerCase() === item.name.trim().toLocaleLowerCase());
@@ -464,7 +475,7 @@ function normalizeState() {
       legacyCandidates.push({ id, operationId: sale.id, date: sale.date, type: "Venda", productId, productCode: product?.code, productName: item.name, unit: item.unit === "kg" ? "kg" : product?.unit ?? "un", quantity: item.qty, totalValue: Math.round(item.price * item.qty * 100) / 100, stockBefore: 0, stockAfter: 0, delta: -item.qty, operator: sale.seller, details: `Venda histórica ${sale.id}`, legacy: true });
     });
   }
-  for (const adjustment of state.stockAdjustments) {
+  for (const adjustment of hasCachedMovementHistory ? [] : state.stockAdjustments) {
     if (state.stockMovements.some((movement) => movement.operationId === adjustment.id && !movement.legacy)) continue;
     for (const item of adjustment.items) {
       if (hasRelationalLegacyMovement(adjustment.id, item.productId)) continue;
@@ -474,7 +485,7 @@ function normalizeState() {
       legacyCandidates.push({ id, operationId: adjustment.id, date: adjustment.date, type: /balanço/i.test(adjustment.reason) ? "Balanço" : "Ajuste de estoque", productId: item.productId, productCode: item.code, productName: item.name, unit: item.unit, quantity: Math.abs(delta), totalValue: Math.round(Math.abs(delta) * (state.products.find((p) => p.id === item.productId)?.price ?? 0) * 100) / 100, stockBefore: item.previousStock, stockAfter: item.newStock, delta, operator: adjustment.operator, details: adjustment.reason, legacy: true });
     }
   }
-  for (const writeoff of state.stockWriteoffs) {
+  for (const writeoff of hasCachedMovementHistory ? [] : state.stockWriteoffs) {
     if (state.stockMovements.some((movement) => movement.operationId === writeoff.id && !movement.legacy)) continue;
     for (const item of writeoff.items) {
       if (hasRelationalLegacyMovement(writeoff.id, item.productId)) continue;
@@ -483,7 +494,7 @@ function normalizeState() {
       legacyCandidates.push({ id, operationId: writeoff.id, date: writeoff.date, type: "Baixa", productId: item.productId, productCode: item.code, productName: item.name, unit: item.unit, quantity: item.quantity, totalValue: item.totalCost, stockBefore: item.previousStock, stockAfter: item.newStock, delta: item.newStock - item.previousStock, operator: writeoff.operator, details: `${writeoff.number} · ${writeoff.reason}`, legacy: true });
     }
   }
-  for (const transfer of state.stockTransfers) {
+  for (const transfer of hasCachedMovementHistory ? [] : state.stockTransfers) {
     if (state.stockMovements.some((movement) => movement.operationId === transfer.id && !movement.legacy)) continue;
     for (const item of transfer.items) {
       if (hasRelationalLegacyMovement(transfer.id, item.productId)) continue;
@@ -492,7 +503,7 @@ function normalizeState() {
       legacyCandidates.push({ id, operationId: transfer.id, date: transfer.date, type: "Transferência", productId: item.productId, productCode: item.code, productName: item.name, unit: item.unit, quantity: item.quantity, totalValue: item.totalCost, stockBefore: item.previousStock, stockAfter: item.newStock, delta: item.newStock - item.previousStock, operator: transfer.operator, details: `${transfer.number} · Destino: ${transfer.destinationName}`, legacy: true });
     }
   }
-  for (const note of state.receiving) {
+  for (const note of hasCachedMovementHistory ? [] : state.receiving) {
     if (!note.stockReleased || state.stockMovements.some((movement) => movement.operationId === note.id && !movement.legacy)) continue;
     const lines = [...note.items, ...(note.extras ?? [])];
     const totals = new Map<string, { quantity: number; name: string; unit: "un" | "kg" }>();
@@ -525,7 +536,7 @@ function normalizeState() {
       runningStock = Math.round((runningStock - movement.delta) * 1000) / 1000;
     }
   }
-  state.stockMovements = [...legacyCandidates, ...state.stockMovements].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  state.stockMovements = limitStockMovementCache([...legacyCandidates, ...state.stockMovements]);
   state.cashSessions = Array.isArray(state.cashSessions) ? state.cashSessions : [];
   state.cashMovements = Array.isArray(state.cashMovements) ? state.cashMovements : [];
   state.conferences = Array.isArray(state.conferences) ? state.conferences : [];
@@ -567,6 +578,7 @@ type MobFlowApiBody = {
   remoteState?: unknown;
   remoteUpdatedAt?: string | null;
   error?: string;
+  movements?: unknown;
   products?: unknown;
   product?: unknown;
   hasMore?: unknown;
@@ -586,6 +598,42 @@ async function callMobFlowApi(path: string, init: RequestInit = {}) {
   return { response, body };
 
 }
+async function refreshDesktopStockMovementCache() {
+  if (!isDesktopRuntime()) return;
+  const result = await callMobFlowApi("/api/mobflow/stock-movements/list?limit=50", { cache: "no-store" });
+  if (!result.response.ok || result.body.ok !== true || !Array.isArray(result.body.movements)) return;
+  const labels: Record<string, string> = {
+    registration: "Cadastro", sale: "Venda", transfer: "Transferência", writeoff: "Baixa",
+    adjustment: "Balanço", manual_adjustment: "Ajuste manual",
+    receiving: "Recebimento", receipt: "Recebimento", entry: "Entrada",
+  };
+  const movements = (result.body.movements as Record<string, unknown>[]).map((row): StockMovement => {
+    const id = String(row["id"] ?? "");
+    const type = String(row["type"] ?? "");
+    return {
+      id,
+      operationId: String(row["operationId"] ?? ""),
+      date: String(row["date"] ?? ""),
+      type: labels[type] ?? type,
+      productId: String(row["productId"] ?? `legacy-product:${id}`),
+      productCode: typeof row["productCode"] === "string" ? row["productCode"] : undefined,
+      productName: String(row["productName"] ?? ""),
+      unit: row["unit"] === "kg" ? "kg" : "un",
+      quantity: Number(row["quantity"] ?? 0),
+      totalValue: Number(row["totalValue"] ?? 0),
+      stockBefore: Number(row["stockBefore"] ?? 0),
+      stockAfter: Number(row["stockAfter"] ?? 0),
+      delta: Number(row["delta"] ?? 0),
+      operator: typeof row["operator"] === "string" ? row["operator"] : undefined,
+      details: typeof row["details"] === "string" ? row["details"] : undefined,
+    };
+  }).filter((movement) => movement.id && movement.productName);
+  if (!movements.length) return;
+  state = { ...state, stockMovements: limitStockMovementCache(movements) };
+  persistLocalState();
+  listeners.forEach((listener) => listener());
+}
+
 async function loadPrivateData(contactIds: string[] = []) {
   const settingsResult = await callMobFlowApi("/api/mobflow/private-data?kind=settings");
   if (!settingsResult.response.ok || settingsResult.body.ok !== true) throw new Error("Não foi possível recuperar as configurações privadas.");
@@ -1150,6 +1198,7 @@ export async function hydrateStoreOffline(accountId: string) {
   }
   state.products = state.products.map((product) => ({ ...product, unit: normalizeProductUnit(product.unit) }));
   normalizeState();
+  persistLocalState();
   listeners.forEach((listener) => listener());
   return {
     products: state.products.length,
@@ -1301,7 +1350,7 @@ export async function hydrateStore() {
       const localSales = [...(state.sales ?? [])];
       const localCashSessions = [...(state.cashSessions ?? [])];
       const localCashMovements = [...(state.cashMovements ?? [])];
-      const localStockMovements = [...(state.stockMovements ?? [])];
+      const localStockMovements = limitStockMovementCache(state.stockMovements ?? []);
       const localStockAdjustments = [...(state.stockAdjustments ?? [])];
       const localStockWriteoffs = [...(state.stockWriteoffs ?? [])];
       const localStockTransfers = [...(state.stockTransfers ?? [])];
@@ -1342,7 +1391,7 @@ export async function hydrateStore() {
           sales: mergeLocalRecords(localSales, remote.sales),
           cashSessions: mergeLocalRecords(localCashSessions, remote.cashSessions),
           cashMovements: mergeLocalRecords(localCashMovements, remote.cashMovements),
-          stockMovements: mergeLocalRecords(localStockMovements, remote.stockMovements),
+          stockMovements: localStockMovements,
           stockAdjustments: mergeLocalRecords(localStockAdjustments, remote.stockAdjustments),
           stockWriteoffs: mergeLocalRecords(localStockWriteoffs, remote.stockWriteoffs),
           stockTransfers: mergeLocalRecords(localStockTransfers, remote.stockTransfers),
@@ -1430,6 +1479,11 @@ export async function hydrateStore() {
       // Keep the offline marker until the outbox has been acknowledged by Neon.
       // Hydration proves that a snapshot is reachable, not that queued sales were committed.
       startRealtime(accountId);
+      if (isDesktopRuntime()) {
+        void refreshDesktopStockMovementCache().catch((error) =>
+          console.warn("[MobFlow Desktop] Histórico offline de estoque não atualizado:", error)
+        );
+      }
       void actions.refreshCatalog().then(() => {
         if (isDesktopRuntime() && catalogReadAuthoritative) {
           try { localStorage.setItem(offlineCacheTimestampKey(accountId), new Date().toISOString()); }
@@ -1506,7 +1560,7 @@ function scheduleStatePersist() {
           retrySnapshot.contacts = [];
           retrySnapshot.settings = { companyName: retrySnapshot.settings?.companyName ?? "" };
           Object.assign(snapshot, retrySnapshot);
-          lastSyncedState = cloneCloudSnapshot(remote);
+          lastSyncedState = { ...cloneCloudSnapshot(remote), stockMovements: localStockMovements };
           listeners.forEach((listener) => listener());
           continue;
         }
@@ -1533,10 +1587,16 @@ function scheduleStatePersist() {
 function set(next: Partial<State>, options: { persist?: boolean; catalog?: boolean } = {}) {
   const previousProducts = state.products;
   state = { ...state, ...next };
+  state.stockMovements = limitStockMovementCache(state.stockMovements ?? []);
   if (options.catalog !== false && next.products && next.products !== previousProducts) void persistCatalogDelta(previousProducts, state.products).catch((error) => console.warn("[MobFlow Catalog] Local product changes could not be stored:", error));
   persistLocalState();
   listeners.forEach((l) => l());
   if (options.persist !== false) scheduleStatePersist();
+}
+
+export function cacheStockMovementHistory(movements: StockMovement[]) {
+  if (!movements.length) return;
+  set({ stockMovements: movements }, { persist: false });
 }
 
 export async function clearLocalPendingOperations(): Promise<{ pending: number; failed: number }> {

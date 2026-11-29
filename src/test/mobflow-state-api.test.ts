@@ -84,6 +84,8 @@ describe("MobFlow Neon state API", () => {
     expect(bootstrapSql).toContain("public.products");
     expect(bootstrapSql).toContain("public.sale_items");
     expect(bootstrapSql).toContain("public.stock_movements");
+    expect(bootstrapSql).toContain("(COALESCE(s.state, '{}'::jsonb) - 'stockMovements')");
+    expect(bootstrapSql).toContain("ELSE s.state - 'stockMovements' END");
     expect(bootstrapSql).toContain("public.promotions");
     expect(bootstrapSql).toContain("$2::boolean");
     expect(releaseTransaction).toHaveBeenCalledWith(client, true);

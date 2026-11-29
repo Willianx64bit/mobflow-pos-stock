@@ -49,7 +49,7 @@ readiness AS (
 )
 SELECT
   CASE WHEN readiness.relational_ready THEN
-    COALESCE(s.state, '{}'::jsonb) || jsonb_build_object(
+    (COALESCE(s.state, '{}'::jsonb) - 'stockMovements') || jsonb_build_object(
       'products', '[]'::jsonb,
       'sales', COALESCE((
         SELECT jsonb_agg(jsonb_build_object(
@@ -177,7 +177,7 @@ SELECT
         FROM public.promotions pr WHERE pr.tenant_id = scope.owner_id
       ), '[]'::jsonb)
     )
-  ELSE s.state END AS state,
+  ELSE s.state - 'stockMovements' END AS state,
   s.updated_at,
   COALESCE(c.last_sequence::text, '0') AS sync_cursor
 FROM scope
