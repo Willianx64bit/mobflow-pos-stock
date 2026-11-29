@@ -20,7 +20,7 @@ export async function handleMobFlowStock(request:Request){
   const body=await request.json().catch(()=>null) as Input|null;if (!body || typeof body !== "object") return Response.json({ ok: false, error: "Solicitação inválida.", code: "invalid_stock_operation" }, { status: 400 });
   const operationId=str(body.operationId,100),operationType=body.operationType as Operation,reason=str(body.reason,500);
   if(!operationId||!uuid(body.idempotencyKey)||!["adjustment","writeoff","entry","transfer"].includes(String(operationType))||!reason)fail("Identificação, tipo ou motivo inválido.");
-  if(!Array.isArray(body.items)||body.items.length<1||body.items.length>300)fail("Itens inválidos.");
+  if(!Array.isArray(body.items)||body.items.length<1||body.items.length>10000)fail("Itens inválidos.");
   const destinationName = str(body.destinationName, 160);
 
   if (operationType === "transfer" && !destinationName)fail("Informe o destino da transferência.");
