@@ -630,6 +630,11 @@ async function refreshDesktopStockMovementCache() {
   }).filter((movement) => movement.id && movement.productName);
   if (!movements.length) return;
   state = { ...state, stockMovements: limitStockMovementCache(movements) };
+  // These are already-confirmed ledger rows, not newly queued local operations.
+  // Advance the reconciliation baseline so their deltas are never replayed.
+  if (lastSyncedState) {
+    lastSyncedState = { ...lastSyncedState, stockMovements: state.stockMovements };
+  }
   persistLocalState();
   listeners.forEach((listener) => listener());
 }
