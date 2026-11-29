@@ -117,7 +117,7 @@ function BalancoEstoque() {
     }
     setSaving(true);
     setError("");
-    await new Promise((resolve) => window.setTimeout(resolve, 2000));
+    setMessage(`Enviando ${payload.length.toLocaleString("pt-BR")} produto(s) para confirmação no Neon...`);
     const result = actions.applyStockAdjustmentBatch({ reason: reason.trim(), items: payload, requireOnline: importedSpreadsheet });
     if (!result) { setSaving(false); setError("Não foi possível registrar o balanço. Confira os produtos e tente novamente."); return; }
     try {
