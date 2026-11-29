@@ -69,7 +69,7 @@ export async function parseOperationsSpreadsheet(
   const fileCodes = Array.from(new Set(dataRows
     .map((row) => String(row[codeColumn] ?? "").trim())
     .filter(Boolean)));
-  if (fileCodes.length > 5000) throw new Error("A planilha ultrapassa o limite de 5.000 códigos por importação.");
+  if (fileCodes.length > 10000) throw new Error("A planilha ultrapassa o limite de 10.000 códigos por importação.");
 
   const onlineProducts = await lookupProductsByCodes(fileCodes);
   const byCode = new Map([...products, ...onlineProducts].map((product) => [String(product.code ?? "").trim(), product]));
