@@ -23,14 +23,15 @@ describe("Neon stock commands",()=>{
   expect(client.query.mock.calls.some(c=>String(c[0]).includes("INSERT INTO public.stock_movements"))).toBe(true);
   expect(releaseTransaction).toHaveBeenCalledWith(client,true);
  });
- it("publishes a complete writeoff event with the selected cost basis",async()=>{
+ it("stores the complete writeoff in the tenant snapshot, not in a large sync event",async()=>{
   const res=await handleMobFlowStock(req({operationId:"op-writeoff",idempotencyKey:KEY,operationType:"writeoff",reason:"Doação",donationDestination:"Instituição",number:"NF: 00010",costMode:"media",items:[{productId:"p1",quantity:2}]}));
   expect(res.status).toBe(201);
-  const eventCall=client.query.mock.calls.find(c=>String(c[0]).includes("'stock_writeoff'"));
-  expect(eventCall).toBeTruthy();
-  const payload=JSON.parse(String(eventCall?.[1]?.[3]));
-  expect(payload).toMatchObject({operation:"upsert",stockOperation:{id:"op-writeoff",reason:"Doação",costMode:"media",donationDestination:"Instituição",number:"NF: 00010"}});
-  expect(payload.stockOperation.items[0]).toMatchObject({unitCost:7,totalCost:14,previousStock:10,newStock:8});
+  const snapshotCall=client.query.mock.calls.find(c=>String(c[0]).includes("UPDATE public.app_state SET state=jsonb_set")&&String(c[0]).includes("stockWriteoffs"));
+  expect(snapshotCall).toBeTruthy();
+  const saved=JSON.parse(String(snapshotCall?.[1]?.[1]))[0];
+  expect(saved).toMatchObject({id:"op-writeoff",reason:"Doação",costMode:"media",donationDestination:"Instituição",number:"NF: 00010"});
+  expect(saved.items[0]).toMatchObject({unitCost:7,totalCost:14,previousStock:10,newStock:8});
+  expect(client.query.mock.calls.some(c=>String(c[0]).includes("'stock_writeoff'"))).toBe(false);
  });
  it("allows a writeoff to reduce stock below zero and records the exact balance",async()=>{
   const res=await handleMobFlowStock(req({operationId:"op-loss-negative",idempotencyKey:KEY,operationType:"writeoff",reason:"Perda",costMode:"compra",items:[{productId:"p1",quantity:12}]}));
@@ -97,6 +98,13 @@ describe("Neon stock commands",()=>{
   expect(client.query.mock.calls.filter(c=>String(c[0]).includes("UPDATE public.products"))).toHaveLength(1);
   expect(client.query.mock.calls.filter(c=>String(c[0]).includes("INSERT INTO public.stock_movements"))).toHaveLength(1);
   expect(client.query.mock.calls.filter(c=>String(c[0]).includes("INSERT INTO public.mobflow_sync_events"))).toHaveLength(1);
+  const historyWrite=client.query.mock.calls.find(c=>String(c[0]).includes("UPDATE public.app_state SET state=jsonb_set")&&String(c[0]).includes("stockWriteoffs"));
+  expect(historyWrite).toBeTruthy();
+  expect(JSON.parse(String(historyWrite?.[1]?.[1]))[0].items).toHaveLength(499);
+  const eventBatch=client.query.mock.calls.find(c=>String(c[0]).includes("INSERT INTO public.mobflow_sync_events"));
+  const syncRows=JSON.parse(String(eventBatch?.[1]?.[3]));
+  expect(syncRows.at(-1).payload).toMatchObject({itemCount:499,operationType:"writeoff"});
+  expect(Buffer.byteLength(JSON.stringify(syncRows.at(-1).payload),"utf8")).toBeLessThan(131072);
   expect(releaseTransaction).toHaveBeenCalledWith(client,true);
  });
  it("processes a 499-product transfer in one set-based Neon transaction",async()=>{
