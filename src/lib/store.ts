@@ -1405,7 +1405,7 @@ export async function hydrateStore() {
         // refreshes, but keep only products confirmed by the authoritative tenant catalog.
         state.cart = localCart.filter((item) => state.products.some((product) => product.id === item.productId));
         lastCloudUpdatedAt = stateResult.body.updatedAt ?? null;
-        lastSyncedState = cloneCloudSnapshot(remote);
+        lastSyncedState = { ...cloneCloudSnapshot(remote), stockMovements: localStockMovements };
       } else {
         state = emptyState();
         lastCloudUpdatedAt = null;
@@ -1560,7 +1560,7 @@ function scheduleStatePersist() {
           retrySnapshot.contacts = [];
           retrySnapshot.settings = { companyName: retrySnapshot.settings?.companyName ?? "" };
           Object.assign(snapshot, retrySnapshot);
-          lastSyncedState = { ...cloneCloudSnapshot(remote), stockMovements: localStockMovements };
+          lastSyncedState = cloneCloudSnapshot(remote);
           listeners.forEach((listener) => listener());
           continue;
         }
@@ -1594,10 +1594,6 @@ function set(next: Partial<State>, options: { persist?: boolean; catalog?: boole
   if (options.persist !== false) scheduleStatePersist();
 }
 
-export function cacheStockMovementHistory(movements: StockMovement[]) {
-  if (!movements.length) return;
-  set({ stockMovements: movements }, { persist: false });
-}
 
 export async function clearLocalPendingOperations(): Promise<{ pending: number; failed: number }> {
   const tenantId = cloudAccountId;
