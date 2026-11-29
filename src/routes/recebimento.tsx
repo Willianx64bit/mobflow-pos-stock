@@ -126,6 +126,7 @@ function Recebimento() {
     XLSX.utils.book_append_sheet(workbook, worksheet, "Importação");
     XLSX.writeFile(workbook, "modelo-importacao-produtos.xlsx");
   };
+  // Keep spreadsheet import behavior aligned with the site; offline persistence and sync stay in the existing store/actions.
   const importProducts = async (file?: File) => {
     if (!file || importProgress.active) return;
     setImportProgress({active:true,done:0,total:0,stage:"Lendo planilha..."});
