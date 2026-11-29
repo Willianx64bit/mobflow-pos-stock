@@ -14,6 +14,7 @@ function HistoricoVendas() {
   const companyName = useStore((s) => s.settings.companyName);
   const navigate = useNavigate();
   const [username, setUsername] = useState("");
+  const [displayName, setDisplayName] = useState("");
   const [authorized, setAuthorized] = useState(false);
   const today = new Date();
   const todayKey = today.getFullYear() + "-" + String(today.getMonth() + 1).padStart(2, "0") + "-" + String(today.getDate()).padStart(2, "0");
@@ -32,6 +33,7 @@ function HistoricoVendas() {
     try { permissions = JSON.parse(sessionStorage.getItem("mobflow-permissions") || "[]").map((p: string) => p === "Conferência" ? "Operações" : p); } catch {}
     const allowed = !!name && permissions.includes("PDV") && sessionStorage.getItem("mobflow-pdv-authorized") === "1";
     setUsername(name);
+    setDisplayName(sessionStorage.getItem("mobflow-display-name")?.trim() || name);
     setAuthorized(allowed);
     if (!allowed) navigate({ to: "/" });
   }, [navigate]);
@@ -41,8 +43,10 @@ function HistoricoVendas() {
     const sellerLogin = (sale.sellerUsername || "").trim().toLocaleLowerCase("pt-BR");
     // The display label (seller) can differ from the login; use the stable profile username.
     const sellerLabel = (sale.seller || "").trim().toLocaleLowerCase("pt-BR");
-    return !!login && (sellerLogin ? sellerLogin === login : sellerLabel === login);
-  }), [sales, username]);
+    const display = displayName.trim().toLocaleLowerCase("pt-BR");
+    // Prefer the immutable login key; older sale events only stored the display snapshot.
+    return !!login && (sellerLogin ? sellerLogin === login : sellerLabel === login || (!!display && sellerLabel === display));
+  }), [sales, username, displayName]);
   const filteredSales = useMemo(() => ownSales.filter((sale) => {
     const date = new Date(sale.date);
     const key = date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0") + "-" + String(date.getDate()).padStart(2, "0");
