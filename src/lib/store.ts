@@ -143,6 +143,8 @@ const listeners = new Set<() => void>();
 const syncOutbox = new SyncOutbox();
 let outboxFlushInFlight: Promise<Awaited<ReturnType<typeof flushSyncOutbox>>> | null = null;
 let lastDomainCommandPromise: Promise<void> | null = null;
+// Track the result of the sale command itself; later background sync errors must not relabel a committed online sale as offline.
+let lastDomainCommandOffline: boolean | null = null;
 
 function flushDesktopOutbox(tenantId: string) {
   if (outboxFlushInFlight) return outboxFlushInFlight;
@@ -649,6 +651,7 @@ function enqueueDomainCommand(domain: "sales" | "cash" | "stock" | "receivables"
       // Decide using an authenticated Neon API request, never navigator.onLine.
       // Try the transaction directly first. If the connection drops after commit,
       // the same idempotency key makes the local retry safe against duplicates.
+      lastDomainCommandOffline = null;
       lastDomainCommandPromise = (async () => {
         let sessionResponse: Response | undefined;
         try {
@@ -673,6 +676,7 @@ function enqueueDomainCommand(domain: "sales" | "cash" | "stock" | "receivables"
           if (!result.response.ok || result.body.ok !== true) {
             throw new Error(String(result.body.error ?? result.body.message ?? `Neon rejeitou a operação (HTTP ${result.response.status}).`));
           }
+          lastDomainCommandOffline = false;
           // The transaction and its sync event are committed atomically in Neon.
           // Pull by the durable cursor instead of re-downloading the full company snapshot
           // after every sale, cash or stock command.
@@ -700,6 +704,7 @@ function enqueueDomainCommand(domain: "sales" | "cash" | "stock" | "receivables"
         if (!writeOutboxBackup([...backup, command])) throw new Error("Não foi possível guardar a operação localmente.");
         await syncOutbox.enqueue(command);
         writeOutboxBackup(readOutboxBackup().filter((item) => item.id !== command.id));
+        lastDomainCommandOffline = true;
         sessionStorage.setItem("mobflow-desktop-offline", "1");
         window.dispatchEvent(new Event("mobflow-offline-state-changed"));
         // A later authenticated connectivity probe will resume this command.
@@ -1848,7 +1853,7 @@ export const actions = {
     const costTotal = items.reduce((sum, i) => sum + (i.cost ?? 0) * i.qty, 0);
     const profit = total - costTotal;
     const seller = operator;
-    const sale: Sale = { id: crypto.randomUUID(), date: new Date().toISOString() , cashSessionId: activeCash.id, items, total, profit, subtotal, discount: discountValue, discountType, payment, received, customer: customer || undefined, cpf: cpf || undefined, seller, paid: payment !== "Fiado", paidAt: payment === "Fiado" ? undefined : new Date().toISOString(), payments: payment === "Fiado" ? [] : undefined, ...(isDesktopRuntime() ? { syncStatus: "pending" as const } : {}) };
+    const sale: Sale = { id: crypto.randomUUID(), date: new Date().toISOString() , cashSessionId: activeCash.id, items, total, profit, subtotal, discount: discountValue, discountType, payment, received, customer: customer || undefined, cpf: cpf || undefined, seller, sellerUsername: operator, paid: payment !== "Fiado", paidAt: payment === "Fiado" ? undefined : new Date().toISOString(), payments: payment === "Fiado" ? [] : undefined, ...(isDesktopRuntime() ? { syncStatus: "pending" as const } : {}) };
     const products = state.products.map((p) => {
       const c = state.cart.find((x) => x.productId === p.id);
       return c ? { ...p, stock: Math.round((p.stock - c.qty) * 1000) / 1000 } : p;
@@ -1885,7 +1890,7 @@ export const actions = {
         // now; otherwise this stale object overwrites the synced status and the
         // UI incorrectly displays "VENDA SALVA OFFLINE" for online sales.
         const finalizedSale: Sale = isDesktopRuntime()
-          ? { ...sale, syncStatus: isDesktopOffline() ? "pending" : "synced" }
+          ? { ...sale, syncStatus: lastDomainCommandOffline === true ? "pending" : "synced" }
           : sale;
         set({
           products,
