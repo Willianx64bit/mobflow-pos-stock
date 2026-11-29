@@ -13,6 +13,7 @@ describe("Neon stock commands",()=>{
   if(sql.includes("FROM public.products"))return{rows:[{id:"p1",code:"SKU",name:"Produto",unit:"un",cost:"4",price:"10",stock:"10",active:true}]};
   if(sql.includes("UPDATE public.products"))return{rowCount:1,rows:[]};
   if(sql.includes("UPDATE public.mobflow_sync_counters"))return{rowCount:100,rows:[{last_sequence:100}]};
+  if(sql.includes("UPDATE public.app_state SET state=jsonb_set"))return{rowCount:1,rows:[]};
   if(sql.includes("stockTransfers"))return{rowCount:1,rows:[]};return{rows:[]};
  });beginAuthenticatedTransaction.mockResolvedValue({client,identity:{userId:USER,accountId:ACCOUNT,role:"manager",username:"gerente",displayName:"Gerente",permissions:[]}});});
  afterEach(()=>{if(old===undefined)delete process.env["MOBFLOW_AUTH_PROVIDER"];else process.env["MOBFLOW_AUTH_PROVIDER"]=old;});
@@ -32,6 +33,13 @@ describe("Neon stock commands",()=>{
   expect(saved).toMatchObject({id:"op-writeoff",reason:"Doação",costMode:"media",donationDestination:"Instituição",number:"NF: 00010"});
   expect(saved.items[0]).toMatchObject({unitCost:7,totalCost:14,previousStock:10,newStock:8});
   expect(client.query.mock.calls.some(c=>String(c[0]).includes("'stock_writeoff'"))).toBe(false);
+ });
+ it("persists the DANFE on the existing writeoff without touching stock again",async()=>{
+  const res=await handleMobFlowStock(req({action:"attach_writeoff_document",operationId:"op-writeoff",document:{id:"op-writeoff",accessKey:"1234567890"}}));
+  expect(res.status).toBe(200);
+  expect(client.query.mock.calls.some(c=>String(c[0]).includes("jsonb_build_object('accessKey'"))).toBe(true);
+  expect(client.query.mock.calls.some(c=>String(c[0]).includes("UPDATE public.products"))).toBe(false);
+  expect(releaseTransaction).toHaveBeenCalledWith(client,true);
  });
  it("allows a writeoff to reduce stock below zero and records the exact balance",async()=>{
   const res=await handleMobFlowStock(req({operationId:"op-loss-negative",idempotencyKey:KEY,operationType:"writeoff",reason:"Perda",costMode:"compra",items:[{productId:"p1",quantity:12}]}));
