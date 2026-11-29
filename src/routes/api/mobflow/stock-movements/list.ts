@@ -30,9 +30,9 @@ function parseCursor(value: string | null): MovementCursor | null {
   if (!value) return null;
   try {
     const parsed = JSON.parse(Buffer.from(value, "base64url").toString("utf8")) as Record<string, unknown>;
-    if (typeof parsed.date !== "string" || !Number.isFinite(Date.parse(parsed.date)) ||
-        typeof parsed.id !== "string" || !parsed.id || parsed.id.length > 160) return null;
-    return { date: parsed.date, id: parsed.id };
+    if (typeof parsed["date"] !== "string" || !Number.isFinite(Date.parse(parsed["date"])) ||
+        typeof parsed["id"] !== "string" || !parsed["id"] || parsed["id"].length > 160) return null;
+    return { date: parsed["date"], id: parsed["id"] };
   } catch {
     return null;
   }
