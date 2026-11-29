@@ -1510,6 +1510,12 @@ export const actions = {
   },
   removeFromCart(productId: string) { set({ cart: state.cart.filter((c) => c.productId !== productId) }, { persist: false }); },
   clearCart() { set({ cart: [] }, { persist: false }); },
+  clearCartIfUnchanged(expected: CartItem[]) {
+    const unchanged = state.cart.length === expected.length &&
+      expected.every((item) => state.cart.some((current) => current.productId === item.productId && current.qty === item.qty));
+    if (unchanged) set({ cart: [] }, { persist: false });
+    return unchanged;
+  },
   checkout(payment: Payment, received?: number, customer?: string, cpf?: string, discount = 0, discountType: "R$" | "%" = "R$"): Sale | null {
     if (!state.cart.length) return null;
     // Regra de segurança: nenhuma venda pode ser registrada sem caixa aberto para o operador atual.
@@ -1547,17 +1553,7 @@ export const actions = {
       items: checkoutCart.map((item) => ({ productId: item.productId, quantity: item.qty })),
     });
 
-    if (queued && lastDomainCommandPromise) {
-      // Keep the checkout visible until Neon confirms the transaction. The
-      // command promise already hydrates the authoritative sale and stock;
-      // only then clear the exact cart that was checked out. If the operator
-      // changed the cart while waiting, preserve those newer items.
-      lastDomainCommandPromise = lastDomainCommandPromise.then(() => {
-        const cartIsUnchanged = state.cart.length === checkoutCart.length &&
-          checkoutCart.every((item) => state.cart.some((current) => current.productId === item.productId && current.qty === item.qty));
-        if (cartIsUnchanged) set({ cart: [] }, { persist: false });
-      });
-    } else if (typeof window === "undefined") {
+    if (!queued && typeof window === "undefined") {
       // Server-side/local fallback only. A browser checkout must never record a
       // sale locally when its command was not durably prepared for synchronization.
       set({ products, cart: [], sales: [sale, ...state.sales], stockMovements: [...stockMovements, ...(state.stockMovements ?? [])] }, { persist: true });
