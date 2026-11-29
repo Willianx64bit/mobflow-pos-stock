@@ -562,6 +562,7 @@ type MobFlowApiBody = {
   session?: unknown;
   data?: unknown;
   stockWriteoffs?: unknown;
+  stockTransfers?: unknown;
 };
 
 async function callMobFlowApi(path: string, init: RequestInit = {}) {
