@@ -12,7 +12,17 @@ export const Route = createFileRoute("/movimentacoes-estoque")({
   component: MovimentacoesEstoque,
 });
 
-function localDateStartIso(value: string) {\n  return new Date(value + "T00:00:00").toISOString();\n}\n\nfunction localDateEndIso(value: string) {\n  const date = new Date(value + "T00:00:00");\n  date.setDate(date.getDate() + 1);\n  return date.toISOString();\n}\n\nfunction localDateKey(value: string | Date) {
+function localDateStartIso(value: string) {
+  return new Date(value + "T00:00:00").toISOString();
+}
+
+function localDateEndIso(value: string) {
+  const date = new Date(value + "T00:00:00");
+  date.setDate(date.getDate() + 1);
+  return date.toISOString();
+}
+
+function localDateKey(value: string | Date) {
   const date = value instanceof Date ? value : new Date(value);
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
