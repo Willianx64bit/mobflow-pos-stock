@@ -129,7 +129,12 @@ function MovimentacoesEstoque() {
     };
 
     const start = async () => {
-      if (starting || stopped) return;\n      if (typeof navigator !== "undefined" && !navigator.onLine) {\n        setRealtimeStatus("error");\n        setRealtimeError("Sem conexão. Exibindo o histórico local disponível.");\n        return;\n      }
+      if (starting || stopped) return;
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        setRealtimeStatus("error");
+        setRealtimeError("Sem conexão. Exibindo o histórico local disponível.");
+        return;
+      }
       starting = true;
       try {
         await refreshMovements();
@@ -236,7 +241,8 @@ function MovimentacoesEstoque() {
     }
   };
 
-  const isOffline = typeof navigator !== "undefined" && !navigator.onLine;\n  const movements = isOffline || liveMovements === null ? cachedMovements : liveMovements;
+  const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
+  const movements = isOffline || liveMovements === null ? cachedMovements : liveMovements;
   const operationTypes = useMemo(() => [...new Set([
     "Venda", "Transferência", "Baixa", "Balanço", "Recebimento", "Entrada",
     "Ajuste manual", "Cadastro", ...movements.map((m) => m.type),
