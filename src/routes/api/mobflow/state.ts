@@ -145,7 +145,7 @@ SELECT
         FROM (
           SELECT DISTINCT ON (COALESCE(NULLIF(source.entry->>'id',''),md5(source.entry::text))) source.entry
           FROM (
-            SELECT snapshot.entry, 0 AS priority
+            SELECT snapshot.entry, CASE WHEN jsonb_typeof(snapshot.entry->'document')='object' THEN 2 ELSE 0 END AS priority
             FROM jsonb_array_elements(
               CASE WHEN jsonb_typeof(COALESCE(s.state->'stockWriteoffs','[]'::jsonb))='array'
                 THEN COALESCE(s.state->'stockWriteoffs','[]'::jsonb) ELSE '[]'::jsonb END
@@ -438,8 +438,8 @@ LEFT JOIN public.mobflow_sync_counters AS c ON c.tenant_id = scope.owner_id`,
                   id: String(item["id"] ?? ""), number: item["number"], date: item["date"], reason: item["reason"],
                   costMode: item["costMode"], operator: item["operator"],
                   accessKey: typeof item["accessKey"] === "string" ? item["accessKey"] : undefined,
-                  document: item["document"] && typeof item["document"] === "object" && !Array.isArray(item["document"])
-                    ? item["document"] : undefined,
+                  // Keep large DANFE payloads in app_state, not in the bounded sync-event ledger.
+                  // The stock endpoint already emits the compact operation event.
                   items: Array.isArray(item["items"]) ? item["items"].map((line: Record<string, unknown>) => ({
                     productId: line["productId"], code: line["code"], name: line["name"], unit: line["unit"],
                     quantity: line["quantity"], previousStock: line["previousStock"], newStock: line["newStock"],
