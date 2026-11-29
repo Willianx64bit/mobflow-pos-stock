@@ -129,7 +129,7 @@ function MovimentacoesEstoque() {
     };
 
     const start = async () => {
-      if (starting || stopped || (typeof navigator !== "undefined" && !navigator.onLine)) return;
+      if (starting || stopped) return;\n      if (typeof navigator !== "undefined" && !navigator.onLine) {\n        setRealtimeStatus("error");\n        setRealtimeError("Sem conexão. Exibindo o histórico local disponível.");\n        return;\n      }
       starting = true;
       try {
         await refreshMovements();
@@ -236,7 +236,7 @@ function MovimentacoesEstoque() {
     }
   };
 
-  const movements = liveMovements ?? cachedMovements;
+  const isOffline = typeof navigator !== "undefined" && !navigator.onLine;\n  const movements = isOffline || liveMovements === null ? cachedMovements : liveMovements;
   const operationTypes = useMemo(() => [...new Set([
     "Venda", "Transferência", "Baixa", "Balanço", "Recebimento", "Entrada",
     "Ajuste manual", "Cadastro", ...movements.map((m) => m.type),
@@ -330,7 +330,7 @@ function MovimentacoesEstoque() {
               </TableRow>)}</TableBody>
             </Table>
           </div>}
-          {liveMovements !== null && hasMore && <div className="flex flex-col items-center gap-2 pt-4">
+          {!isOffline && liveMovements !== null && hasMore && <div className="flex flex-col items-center gap-2 pt-4">
             <p className="text-xs text-muted-foreground">Exibindo {liveMovements.length.toLocaleString("pt-BR")} movimentações desta consulta</p>
             <button type="button" disabled={loadingMore} onClick={() => void loadMore()} className="rounded-xl bg-secondary px-4 py-2.5 text-sm font-semibold text-secondary-foreground ring-1 ring-border hover:bg-accent disabled:opacity-50">
               {loadingMore ? "Carregando…" : "Carregar mais 50 movimentações"}
