@@ -1006,7 +1006,7 @@ function startRealtime(accountId: string) {
 }
 
 
-export async function hydrateStore() {
+export async function hydrateStore(preserveCurrentState = false) {
   if (hydrating) return hydrating;
   hydrating = (async () => {
     try {
@@ -1016,9 +1016,11 @@ export async function hydrateStore() {
       }
       const accountId = contextResult.body.accountId;
       activeStateKey = tenantStateKey(accountId);
-      loaded = false;
-      state = emptyState();
-      load();
+      if (!preserveCurrentState) {
+        loaded = false;
+        state = emptyState();
+        load();
+      }
       const localContacts = [...(state.contacts ?? [])];
       const localProducts = [...(state.products ?? [])];
       const localCart = [...(state.cart ?? [])];
@@ -1830,12 +1832,14 @@ export const actions = {
       if (!result.response.ok || result.body.ok !== true) {
         throw new Error(String(result.body.error ?? "O Neon não confirmou a baixa."));
       }
-      await hydrateStore();
+      // The stock endpoint already committed the complete operation. Refresh the
+      // authoritative snapshot without clearing the current screen during the request.
+      await hydrateStore(true);
       return entry;
     } catch (error) {
       // Reconcile before permitting a retry: the server may have committed even
       // if the response was lost. Never apply the stock deduction a second time.
-      await hydrateStore().catch(() => undefined);
+      await hydrateStore(true).catch(() => undefined);
       if ((state.stockWriteoffs ?? []).some((item) => item.id === entry.id)) return entry;
       console.error("[MobFlow Writeoff]", error);
       return false;
