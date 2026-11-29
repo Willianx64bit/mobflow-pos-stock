@@ -13,7 +13,7 @@ describe("Neon stock commands",()=>{
   if(sql.includes("FROM public.products"))return{rows:[{id:"p1",code:"SKU",name:"Produto",unit:"un",cost:"4",price:"10",stock:"10",active:true}]};
   if(sql.includes("UPDATE public.products"))return{rowCount:1,rows:[]};
   if(sql.includes("UPDATE public.mobflow_sync_counters"))return{rowCount:100,rows:[{last_sequence:100}]};
-  if(sql.includes("UPDATE public.app_state SET state=jsonb_set"))return{rowCount:1,rows:[]};
+  if(sql.includes("UPDATE public.app_state"))return{rowCount:1,rows:[]};
   if(sql.includes("stockTransfers"))return{rowCount:1,rows:[]};return{rows:[]};
  });beginAuthenticatedTransaction.mockResolvedValue({client,identity:{userId:USER,accountId:ACCOUNT,role:"manager",username:"gerente",displayName:"Gerente",permissions:[]}});});
  afterEach(()=>{if(old===undefined)delete process.env["MOBFLOW_AUTH_PROVIDER"];else process.env["MOBFLOW_AUTH_PROVIDER"]=old;});
