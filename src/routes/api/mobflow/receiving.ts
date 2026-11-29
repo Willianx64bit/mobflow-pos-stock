@@ -129,6 +129,11 @@ export async function handleMobFlowReceiving(request: Request) {
       const old = current.find((item)=>item.id===raw.id);
       if (old?.stockReleased) { await releaseTransaction(client,false);transaction=null;return Response.json({ok:false,error:"Um recebimento já liberado não pode ser alterado."},{status:409}); }
       const lines = [...raw.items,...(Array.isArray((raw as any).extras)?(raw as any).extras:[])];
+      const uniqueLineProductIds = new Set(lines.map((line:any)=>typeof line.productId==="string"?line.productId:"").filter(Boolean));
+      if (!lines.length || uniqueLineProductIds.size > 500) {
+        await releaseTransaction(client,false);transaction=null;
+        return Response.json({ok:false,error:"Cada recebimento pode conter até 500 produtos distintos."},{status:400});
+      }
       const lineProductIds = lines.map((line:any)=>typeof line.productId==="string"?line.productId:"");
       const uniqueProductIds = [...new Set(lineProductIds.filter(Boolean))];
       const ownedProducts = uniqueProductIds.length
@@ -146,7 +151,8 @@ export async function handleMobFlowReceiving(request: Request) {
       const nextState={...state,receiving:nextReceiving};
       const projection={...saved,supplierCnpj:undefined};
       const eventPayload=JSON.stringify({operation:"upsert",receiving:projection,privateDetailsAvailable:true});
-      if(new TextEncoder().encode(eventPayload).byteLength>15000){await releaseTransaction(client,false);transaction=null;return Response.json({ok:false,error:"Recebimento excede o limite de sincronização."},{status:413});}
+      // Full note remains in app_state; sync event is compacted in a separate follow-up.
+
       await client.query("UPDATE public.app_state SET state=$2::jsonb,updated_at=now() WHERE owner_id=$1",[transaction.identity.accountId,JSON.stringify(nextState)]);
       await client.query("SELECT public.mobflow_append_sync_event($1::uuid,$2::uuid,'receiving','automatic','receiving',$3,$4::jsonb)",[randomUUID(),stableIdempotencyUuid(transaction.identity.accountId+":receiving:"+raw.id+":"+JSON.stringify(projection)),raw.id,eventPayload]);
       await releaseTransaction(client,true);transaction=null;return Response.json({ok:true,data:true});
@@ -300,13 +306,10 @@ export async function handleMobFlowReceiving(request: Request) {
         })),
     };
     const serializedReceivingEvent = JSON.stringify(receivingEventPayload);
-    if (new TextEncoder().encode(serializedReceivingEvent).byteLength > 15_000) {
+    if (new TextEncoder().encode(serializedReceivingEvent).byteLength > 512_000) {
       await releaseTransaction(client, false);
       transaction = null;
-      return Response.json(
-        { ok: false, error: "O recebimento contém dados demais para sincronização segura.", code: "receiving_event_too_large" },
-        { status: 413 },
-      );
+      return Response.json({ ok: false, error: "A conferência excede o limite técnico de 500 KB. Revise os dados e tente novamente.", code: "receiving_event_too_large" }, { status: 413 });
     }
     await client.query(
       `SELECT public.mobflow_append_sync_event(
