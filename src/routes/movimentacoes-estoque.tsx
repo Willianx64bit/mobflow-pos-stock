@@ -199,11 +199,19 @@ function MovimentacoesEstoque() {
     };
 
     const onOnline = () => { void start(); };
+    const onOffline = () => {
+      client?.close();
+      client = null;
+      setRealtimeStatus("error");
+      setRealtimeError("Sem conexão. Exibindo o histórico local disponível.");
+    };
     void start();
     window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
     return () => {
       stopped = true;
       window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
       if (renewalTimer) clearTimeout(renewalTimer);
       client?.close();
     };
