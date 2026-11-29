@@ -346,7 +346,7 @@ export function applySyncEventsToState(current: State, events: SyncEvent[]): Sta
         if (event.entity_type === "stock_writeoff") next.stockWriteoffs = upsert(next.stockWriteoffs, rawAdjustment as unknown as State["stockWriteoffs"][number]);
         else if (event.entity_type === "stock_transfer") next.stockTransfers = upsert(next.stockTransfers, rawAdjustment as unknown as State["stockTransfers"][number]);
         else next.stockAdjustments = upsert(next.stockAdjustments, rawAdjustment as unknown as State["stockAdjustments"][number]);
-      } else if (event.entity_type !== "stock_operation") throw new UnsupportedSyncEventError(event);
+      } else if (event.entity_type !== "stock_operation" && !(event.entity_type === "stock_writeoff" && payload["snapshotAvailable"] === true)) throw new UnsupportedSyncEventError(event);
       // The per-product ledger events carry the authoritative balance changes.
       continue;
     }
