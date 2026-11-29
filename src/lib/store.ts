@@ -2090,9 +2090,19 @@ export const actions = {
     return true;
   },
   async setReceivingDecision(id: string, productKey: string, decision: "aceitar" | "devolver") {
-    // Decisions are a local draft until the user explicitly finalizes them.
-    // Do not write the receiving record or emit a Realtime event per button tap.
-    const updated = (state.receiving ?? []).map((n) => n.id === id ? { ...n, decisions: { ...(n.decisions ?? {}), [productKey]: decision }, decisionCompleted: false } : n);
+    return this.setReceivingDecisions(id, [productKey], decision);
+  },
+  async setReceivingDecisions(id: string, productKeys: string[], decision: "aceitar" | "devolver") {
+    // Apply a whole-note decision in one state update so large invoices do not
+    // trigger hundreds of subscriber notifications and component rerenders.
+    if (!productKeys.length) return;
+    const keys = new Set(productKeys);
+    const updated = (state.receiving ?? []).map((n) => {
+      if (n.id !== id) return n;
+      const decisions = { ...(n.decisions ?? {}) };
+      for (const key of keys) decisions[key] = decision;
+      return { ...n, decisions, decisionCompleted: false };
+    });
     set({ receiving: updated }, { persist: false });
   },
   async completeReceivingDecision(id: string) {
