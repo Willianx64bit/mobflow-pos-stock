@@ -2512,9 +2512,19 @@ export const actions = {
     return true;
   },
   async setReceivingDecision(id: string, productKey: string, decision: "aceitar" | "devolver") {
-    // Decisions are a local draft until the user explicitly finalizes them.
-    // Do not write the receiving record or emit a Realtime event per button tap.
-    const updated = (state.receiving ?? []).map((n) => n.id === id ? { ...n, decisions: { ...(n.decisions ?? {}), [productKey]: decision }, decisionCompleted: false } : n);
+    // Keep single-product decisions on the same local-draft path.
+    this.setReceivingDecisions(id, [productKey], decision);
+  },
+  setReceivingDecisions(id: string, productKeys: string[], decision: "aceitar" | "devolver") {
+    // Apply bulk decisions with one local-state write and one subscriber notification.
+    // A per-product loop repeatedly serializes the whole local state and rerenders
+    // the complete receiving table, freezing large notes (e.g. 500 products).
+    const keys = [...new Set(productKeys.filter(Boolean))];
+    if (!keys.length) return;
+    const patch = Object.fromEntries(keys.map((key) => [key, decision]));
+    const updated = (state.receiving ?? []).map((n) => n.id === id
+      ? { ...n, decisions: { ...(n.decisions ?? {}), ...patch }, decisionCompleted: false }
+      : n);
     set({ receiving: updated }, { persist: false });
   },
   async completeReceivingDecision(id: string) {
