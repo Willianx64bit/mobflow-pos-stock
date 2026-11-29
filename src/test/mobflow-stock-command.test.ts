@@ -11,7 +11,9 @@ describe("Neon stock commands",()=>{
   if(sql.includes("to_regclass"))return{rows:[{products:"products",ledger:"stock_movements",events:"mobflow_sync_events",append_fn:"fn"}]};
   if(sql.includes("FROM public.stock_movements WHERE tenant_id=$1 AND operation_id"))return{rows:[]};
   if(sql.includes("FROM public.products"))return{rows:[{id:"p1",code:"SKU",name:"Produto",unit:"un",cost:"4",price:"10",stock:"10",active:true}]};
-  if(sql.includes("UPDATE public.products"))return{rowCount:1,rows:[]};if(sql.includes("stockTransfers"))return{rowCount:1,rows:[]};return{rows:[]};
+  if(sql.includes("UPDATE public.products"))return{rowCount:1,rows:[]};
+  if(sql.includes("UPDATE public.mobflow_sync_counters"))return{rowCount:100,rows:[{last_sequence:100}]};
+  if(sql.includes("stockTransfers"))return{rowCount:1,rows:[]};return{rows:[]};
  });beginAuthenticatedTransaction.mockResolvedValue({client,identity:{userId:USER,accountId:ACCOUNT,role:"manager",username:"gerente",displayName:"Gerente",permissions:[]}});});
  afterEach(()=>{if(old===undefined)delete process.env["MOBFLOW_AUTH_PROVIDER"];else process.env["MOBFLOW_AUTH_PROVIDER"]=old;});
  it("applies an entry with stock and ledger in one commit",async()=>{
@@ -46,10 +48,26 @@ describe("Neon stock commands",()=>{
   const body=await res.json();
   expect(res.status).toBe(201);
   expect(body.operation.items[0]).toMatchObject({stockBefore:10,stockAfter:-2,delta:-12});
-  const stockEvent=client.query.mock.calls.find(c=>String(c[0]).includes("'stock','automatic','product'"));
-  expect(stockEvent).toBeTruthy();
-  expect(JSON.parse(String(stockEvent?.[1]?.[3]))).toMatchObject({stockBefore:10,stockAfter:-2,delta:-12});
+  const eventBatch=client.query.mock.calls.find(c=>String(c[0]).includes("INSERT INTO public.mobflow_sync_events"));
+  expect(eventBatch).toBeTruthy();
+  const eventRows=JSON.parse(String(eventBatch?.[1]?.[3]));
+  expect(eventRows[0]).toMatchObject({delivery_mode:"automatic",entity_type:"product",payload:{stockBefore:10,stockAfter:-2,delta:-12}});
+  expect(eventRows[eventRows.length-1].payload).toMatchObject({itemCount:1,operationType:"transfer"});
   expect(releaseTransaction).toHaveBeenCalledWith(client,true);
+ });
+
+ it("writes compact synchronization events for large inventory batches",async()=>{
+  const res=await handleMobFlowStock(req({operationId:"op-large-count",idempotencyKey:KEY,operationType:"adjustment",reason:"Balanço",items:[{productId:"p1",quantity:15,mode:"set"}]}));
+  expect(res.status).toBe(201);
+  const eventBatch=client.query.mock.calls.find(c=>String(c[0]).includes("INSERT INTO public.mobflow_sync_events"));
+  expect(eventBatch).toBeTruthy();
+  const rows=JSON.parse(String(eventBatch?.[1]?.[3]));
+  expect(rows).toHaveLength(2);
+  expect(rows[0].payload).toMatchObject({operationType:"adjustment",stockAfter:15,mode:"definir"});
+  expect(rows[1].payload).toMatchObject({itemCount:1,operationType:"adjustment"});
+  expect(Buffer.byteLength(JSON.stringify(rows[1].payload),"utf8")).toBeLessThan(131072);
+  expect(client.query.mock.calls.filter(c=>String(c[0]).includes("UPDATE public.products"))).toHaveLength(1);
+  expect(client.query.mock.calls.filter(c=>String(c[0]).includes("INSERT INTO public.stock_movements"))).toHaveLength(1);
  });
  it("rejects a negative quantity in a stock adjustment",async()=>{
   const res=await handleMobFlowStock(req({operationId:"op-negative-count",idempotencyKey:KEY,operationType:"adjustment",reason:"Balanço",items:[{productId:"p1",quantity:-1,mode:"set"}]}));
