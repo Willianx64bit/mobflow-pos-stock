@@ -1726,8 +1726,12 @@ export const actions = {
   applyStockAdjustmentBatch(input: { reason: string; items: { productId: string; mode: "somar" | "definir"; quantity: number }[]; requireOnline?: boolean }) {
     const reason = input.reason.trim();
     if (!reason || !input.items.length) return false;
+    // Build the catalog index once. The previous nested Array.find/Array.map
+    // made a 1,000-row inventory count against a 30k-product catalog perform
+    // tens of millions of comparisons on the browser's main thread.
+    const productsById = new Map(state.products.map((product) => [product.id, product]));
     const prepared = input.items.map((item) => {
-      const product = state.products.find((p) => p.id === item.productId);
+      const product = productsById.get(item.productId);
       if (!product || !Number.isFinite(item.quantity) || item.quantity < 0) return null;
       if (product.unit !== "kg" && !Number.isInteger(item.quantity)) return null;
       const quantity = product.unit === "kg" ? Math.round(item.quantity * 1000) / 1000 : item.quantity;
@@ -1745,8 +1749,9 @@ export const actions = {
       operator: typeof window !== "undefined" ? sessionStorage.getItem("mobflow-username")?.trim() || undefined : undefined,
       items,
     };
+    const changedById = new Map(items.map((item) => [item.productId, item]));
     const updatedProducts = state.products.map((product) => {
-      const changed = items.find((item) => item.productId === product.id);
+      const changed = changedById.get(product.id);
       return changed ? { ...product, stock: changed.newStock } : product;
     });
     const stockMovements = items.map((item) => movementEntry({ id: `${id}:${item.productId}`, operationId: id, date: adjustment.date, type: "Balanço", productId: item.productId, productCode: item.code, productName: item.name, unit: item.unit, quantity: Math.abs(item.newStock - item.previousStock), totalValue: Math.round(Math.abs(item.newStock - item.previousStock) * (state.products.find((p) => p.id === item.productId)?.price ?? 0) * 100) / 100, stockBefore: item.previousStock, stockAfter: item.newStock, delta: item.newStock - item.previousStock, details: reason }));
