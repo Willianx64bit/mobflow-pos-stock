@@ -88,6 +88,7 @@ function MovimentacoesEstoque() {
     let stopped = false;
     let client: ReturnType<typeof createRealtimeClient> | null = null;
     let renewalTimer: ReturnType<typeof setTimeout> | null = null;
+    let pollingTimer: ReturnType<typeof setInterval> | null = null;
     let lastSequence: string | null | undefined;
     let starting = false;
 
@@ -134,7 +135,25 @@ function MovimentacoesEstoque() {
         await refreshMovements();
         if (stopped) return;
         const url = import.meta.env["VITE_NEON_REALTIME_URL"];
-        if (!url) throw new Error("Neon Realtime não está configurado neste Preview.");
+        if (!url) {
+          // Never bind the desktop app to a Preview Realtime endpoint.
+          // Refresh only this filtered movement page through the authenticated API.
+          setRealtimeStatus("loaded");
+          setRealtimeError("Realtime não configurado; atualizando por consulta incremental.");
+          if (!pollingTimer) {
+            pollingTimer = window.setInterval(() => {
+              if (!stopped && navigator.onLine) {
+                void refreshMovements().catch((error) => {
+                  if (!stopped) {
+                    setRealtimeStatus("error");
+                    setRealtimeError(error instanceof Error ? error.message : "Não foi possível atualizar o histórico.");
+                  }
+                });
+              }
+            }, 5000);
+          }
+          return;
+        }
         const sealed = await fetchSealedQuery();
         if (stopped) return;
         client?.close();
@@ -194,6 +213,8 @@ function MovimentacoesEstoque() {
 
     const onOnline = () => { void start(); };
     const onOffline = () => {
+      if (pollingTimer) window.clearInterval(pollingTimer);
+      pollingTimer = null;
       client?.close();
       client = null;
       setLiveMovements(null);
@@ -208,6 +229,7 @@ function MovimentacoesEstoque() {
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
       if (renewalTimer) clearTimeout(renewalTimer);
+      if (pollingTimer) window.clearInterval(pollingTimer);
       client?.close();
     };
   }, [operation, direction, fromDate, toDate, debouncedSearch]);
