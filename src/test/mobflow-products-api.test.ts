@@ -136,4 +136,41 @@ describe("Neon product catalog API",()=>{
   expect(response.status).toBe(409);
   expect(await response.json()).toMatchObject({code:"version_conflict"});
  });
+ it("starts a consistent export snapshot and reports the exact product count",async()=>{
+  const snapshotAt="2026-11-30T10:00:00.000Z";
+  const second={...product,id:"p2",code:"002",name:"Feijão"};
+  client.query.mockResolvedValueOnce(ready).mockResolvedValueOnce({rows:[{snapshot_at:snapshotAt}]}).mockResolvedValueOnce({rows:[{total:"2"}]}).mockResolvedValueOnce({rows:[product,second]});
+  const response=await handlers.GET({request:req("GET",undefined,"https://mobflow.test/api/mobflow/products?active=all&limit=1&snapshot=begin")});
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ok:true,products:[{id:"p1"}],nextCursor:"p1",hasMore:true,total:2,snapshotAt});
+  expect(String(client.query.mock.calls[3]?.[0])).toContain("p.created_at<=$9::timestamptz AND p.updated_at<=$9::timestamptz");
+  expect(client.query.mock.calls[3]?.[1]).toEqual([TENANT,"all","",null,null,false,null,null,snapshotAt,2]);
+ });
+ it("uses a stable name-and-id keyset cursor for later snapshot pages",async()=>{
+  const snapshotAt="2026-11-30T10:00:00.000Z";
+  const second={...product,id:"p2",code:"002",name:"Feijão"};
+  const url="https://mobflow.test/api/mobflow/products?active=all&limit=500&snapshot="+encodeURIComponent(snapshotAt)+"&cursor=p1&cursorName=Arroz";
+  client.query.mockResolvedValueOnce(ready).mockResolvedValueOnce({rows:[second]});
+  const response=await handlers.GET({request:req("GET",undefined,url)});
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ok:true,products:[{id:"p2"}],hasMore:false,snapshotAt});
+  expect(String(client.query.mock.calls[1]?.[0])).toContain("(lower(p.name),p.id)>(lower($4),$5)");
+  expect(String(client.query.mock.calls[1]?.[0])).not.toContain("SELECT cp.name,cp.id");
+  expect(client.query.mock.calls[1]?.[1]).toEqual([TENANT,"all","","Arroz","p1",false,null,null,snapshotAt,501]);
+ });
+ it("validates the snapshot count again after all export pages",async()=>{
+  const snapshotAt="2026-11-30T10:00:00.000Z";
+  client.query.mockResolvedValueOnce(ready).mockResolvedValueOnce({rows:[{total:"30010"}]});
+  const url="https://mobflow.test/api/mobflow/products?active=all&snapshot="+encodeURIComponent(snapshotAt)+"&verify=true";
+  const response=await handlers.GET({request:req("GET",undefined,url)});
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ok:true,snapshotAt,verifiedTotal:30010});
+  expect(String(client.query.mock.calls[1]?.[0])).toContain("p.updated_at<=$7::timestamptz");
+  expect(client.query.mock.calls[1]?.[1]).toEqual([TENANT,"all","",false,null,null,snapshotAt]);
+ });
+ it("rejects a snapshot cursor without its stable product name",async()=>{
+  const response=await handlers.GET({request:req("GET",undefined,"https://mobflow.test/api/mobflow/products?active=all&snapshot=2026-11-30T10%3A00%3A00.000Z&cursor=p1")});
+  expect(response.status).toBe(400);
+ });
+
 });

@@ -728,7 +728,7 @@ export async function searchCatalogProducts(query: string, limit = 50): Promise<
 
 
 export type StockCatalogSummary = { total: number; active: number; inactive: number; low: number; value: number };
-export type StockCatalogPage = { products: Product[]; nextCursor: string | null; hasMore: boolean };
+export type StockCatalogPage = { products: Product[]; nextCursor: string | null; hasMore: boolean; total?: number; snapshotAt?: string };
 
 const mapCatalogSearchProduct = (raw: Record<string, unknown>): Product => ({
   id: String(raw["id"] ?? ""),
@@ -748,7 +748,7 @@ const mapCatalogSearchProduct = (raw: Record<string, unknown>): Product => ({
   photo: typeof raw["photoObjectKey"] === "string" ? `/api/mobflow/product-photo?productId=${encodeURIComponent(String(raw["id"]))}` : undefined,
 });
 
-export async function loadStockCatalogPage(query = "", cursor: string | null = null, onlyLow = false, limit = 50, requireNeon = false, stockFilter: "negative" | null = null): Promise<StockCatalogPage> {
+export async function loadStockCatalogPage(query = "", cursor: string | null = null, onlyLow = false, limit = 50, requireNeon = false, stockFilter: "negative" | null = null, snapshotAt?: string | null, cursorName?: string | null): Promise<StockCatalogPage> {
   const term = query.trim();
   if (import.meta.env["VITE_MOBFLOW_CATALOG_READ_PROVIDER"] !== "neon" ||
       (typeof navigator !== "undefined" && !navigator.onLine)) {
@@ -763,17 +763,26 @@ export async function loadStockCatalogPage(query = "", cursor: string | null = n
     return { products, nextCursor: start + products.length < local.length ? products[products.length - 1]?.id ?? null : null, hasMore: start + products.length < local.length };
   }
   try {
-    const params = new URLSearchParams({ active: "all", limit: String(limit) });
+    const snapshotMode = snapshotAt !== undefined && snapshotAt !== null;
+    const params = new URLSearchParams({ active: "all", limit: String(snapshotMode ? Math.min(500, Math.max(1, limit)) : limit) });
     if (term) params.set("q", term);
     if (cursor) params.set("cursor", cursor);
+    if (snapshotMode) params.set("snapshot", snapshotAt);
+    if (cursorName !== undefined && cursorName !== null) params.set("cursorName", cursorName);
     if (onlyLow) params.set("low", "true");
     if (stockFilter) params.set("stock", stockFilter);
     const { response, body } = await callMobFlowApi("/api/mobflow/products?" + params.toString());
     if (response.ok && Array.isArray(body.products)) {
+      const total = Number(body.total);
+      const responseSnapshot = typeof body.snapshotAt === "string" ? body.snapshotAt : undefined;
+      if (snapshotMode && (!responseSnapshot || snapshotAt === "begin" && (!Number.isSafeInteger(total) || total < 0))) {
+        throw new Error("A Neon não confirmou a contagem e a fotografia do catálogo.");
+      }
       return {
         products: (body.products as Array<Record<string, unknown>>).map(mapCatalogSearchProduct).filter((p) => p.id),
         nextCursor: typeof body.nextCursor === "string" ? body.nextCursor : null,
         hasMore: body.hasMore === true,
+        ...(snapshotMode ? { snapshotAt: responseSnapshot, ...(snapshotAt === "begin" ? { total } : {}) } : {}),
       };
     }
     if (requireNeon) throw new Error(String(body.error ?? "A Neon não conseguiu retornar os produtos."));
@@ -789,6 +798,24 @@ export async function loadStockCatalogPage(query = "", cursor: string | null = n
   const start = cursor ? Math.max(0, fallback.findIndex((p) => p.id === cursor) + 1) : 0;
   const products = fallback.slice(start, start + limit);
   return { products, nextCursor: start + products.length < fallback.length ? products[products.length - 1]?.id ?? null : null, hasMore: start + products.length < fallback.length };
+}
+
+export async function verifyStockCatalogSnapshot(snapshotAt: string, query = "", onlyLow = false, stockFilter: "negative" | null = null): Promise<number> {
+  if (import.meta.env["VITE_MOBFLOW_CATALOG_READ_PROVIDER"] !== "neon" ||
+      (typeof navigator !== "undefined" && !navigator.onLine)) {
+    throw new Error("A validação da exportação exige conexão com a Neon.");
+  }
+  const params = new URLSearchParams({ active: "all", snapshot: snapshotAt, verify: "true" });
+  const term = query.trim();
+  if (term) params.set("q", term);
+  if (onlyLow) params.set("low", "true");
+  if (stockFilter) params.set("stock", stockFilter);
+  const { response, body } = await callMobFlowApi("/api/mobflow/products?" + params.toString());
+  const verifiedTotal = Number(body.verifiedTotal);
+  if (!response.ok || !Number.isSafeInteger(verifiedTotal) || verifiedTotal < 0) {
+    throw new Error(String(body.error ?? "Não foi possível validar a integridade do catálogo."));
+  }
+  return verifiedTotal;
 }
 
 export async function loadStockCatalogSummary(): Promise<StockCatalogSummary> {
@@ -1474,6 +1501,7 @@ export function effectivePrice(product: Product, at = new Date()): number {
 
 export const actions = {
   loadStockCatalogPage,
+  verifyStockCatalogSnapshot,
   loadStockCatalogSummary,
   openCashSession(openingAmount: number, note = "") {
     const operator = typeof window !== "undefined" ? sessionStorage.getItem("mobflow-username")?.trim() || "" : "";

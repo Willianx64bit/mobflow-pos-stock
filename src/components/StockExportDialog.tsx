@@ -106,22 +106,69 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
     });
   };
 
+  const loadCatalogSnapshot = async (query: string, stockFilter: "negative" | null) => {
+    const collected: Product[] = [];
+    const seenIds = new Set<string>();
+    const seenCursors = new Set<string>();
+    let cursor: string | null = null;
+    let cursorName: string | null = null;
+    let snapshotAt: string | null = "begin";
+    let expectedTotal: number | null = null;
+
+    while (true) {
+      const page = await actions.loadStockCatalogPage(query, cursor, false, 500, true, stockFilter, snapshotAt, cursorName);
+      if (!page.snapshotAt || (snapshotAt !== "begin" && page.snapshotAt !== snapshotAt)) {
+        throw new Error("A fotografia do catálogo mudou durante a exportação. Tente novamente.");
+      }
+      if (snapshotAt === "begin") {
+        if (!Number.isSafeInteger(page.total) || (page.total ?? -1) < 0) throw new Error("A Neon não informou uma quantidade válida de produtos.");
+        expectedTotal = page.total!;
+      }
+      snapshotAt = page.snapshotAt;
+      if (page.products.length > 500 || page.hasMore && page.products.length === 0) {
+        throw new Error("A paginação retornou uma página inválida. Nenhum arquivo foi gerado.");
+      }
+      for (const product of page.products) {
+        if (seenIds.has(product.id)) throw new Error("A exportação encontrou um produto repetido. Nenhum arquivo foi gerado.");
+        seenIds.add(product.id);
+        collected.push(product);
+      }
+      if (expectedTotal !== null && collected.length > expectedTotal) {
+        throw new Error("A quantidade recebida ultrapassou o total informado pela Neon. Exportação cancelada.");
+      }
+      if (!page.hasMore) break;
+      const lastProduct = page.products[page.products.length - 1];
+      if (!page.nextCursor || !lastProduct || lastProduct.id !== page.nextCursor) {
+        throw new Error("A Neon retornou um cursor inválido. Nenhum arquivo foi gerado.");
+      }
+      const cursorKey = lastProduct.name + "\u0000" + lastProduct.id;
+      if (seenCursors.has(cursorKey)) throw new Error("A paginação repetiu um cursor. Exportação interrompida para evitar um loop infinito.");
+      seenCursors.add(cursorKey);
+      cursor = page.nextCursor;
+      cursorName = lastProduct.name;
+    }
+
+    if (expectedTotal === null || collected.length !== expectedTotal) {
+      throw new Error("A exportação recebeu " + collected.length.toLocaleString("pt-BR") + " de " + (expectedTotal ?? 0).toLocaleString("pt-BR") + " produtos. O arquivo não foi concluído para evitar dados incompletos.");
+    }
+    const verifiedTotal = await actions.verifyStockCatalogSnapshot(snapshotAt!, query, false, stockFilter);
+    if (verifiedTotal !== expectedTotal) {
+      throw new Error("O estoque foi alterado durante a exportação. Por segurança, atualize a consulta e tente novamente.");
+    }
+    return collected;
+  };
+
   const applyFilters = async () => {
     if (!hasFilter || loading) return;
+    const query = search.trim();
+    const stockFilter = quantityMode === "negative" ? "negative" : null;
     setLoading(true);
     setLoadingMode("filters");
     setError("");
     setHasApplied(false);
     setAllProductsLoaded(false);
     try {
-      const found: Product[] = [];
-      let cursor: string | null = null;
-      do {
-        const page = await actions.loadStockCatalogPage(search.trim(), cursor, false, 100, true, quantityMode === "negative" ? "negative" : null);
-        found.push(...page.products);
-        cursor = page.hasMore ? page.nextCursor : null;
-        if (page.hasMore && !cursor) throw new Error("A consulta retornou uma paginação inválida.");
-      } while (cursor);
+      const found = await loadCatalogSnapshot(query, stockFilter);
       setProducts(found);
       setHasApplied(true);
     } catch (cause) {
@@ -140,15 +187,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
     setHasApplied(false);
     setAllProductsLoaded(false);
     try {
-      const all: Product[] = [];
-      let cursor: string | null = null;
-      do {
-        const page = await actions.loadStockCatalogPage("", cursor, false, 100, true);
-        all.push(...page.products);
-        cursor = page.hasMore ? page.nextCursor : null;
-        if (page.hasMore && !cursor) throw new Error("A consulta retornou uma paginação inválida.");
-      } while (cursor);
-      if (!all.length) throw new Error("Nenhum produto foi retornado pelo catálogo.");
+      const all = await loadCatalogSnapshot("", null);
       setProducts(all);
       setSelectedProducts((current) => Array.from(new Set([...current, ...all.map((product) => product.id)])));
       setSelectedProductMap((current) => ({
