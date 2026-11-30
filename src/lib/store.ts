@@ -906,6 +906,9 @@ async function fetchDesktopAuthoritativeCatalog(tenantId: string): Promise<Produ
       yield products.slice(index, index + 500);
     }
   })());
+  void refreshOfflineProductSearchIndex(tenantId).catch((error) =>
+    console.warn("[MobFlow Offline Search] Full index rebuild after catalog refresh was not completed:", error),
+  );
   catalogStorageReady = true;
   desktopCatalogRefreshTenantId = tenantId;
   desktopCatalogRefreshAt = Date.now();
