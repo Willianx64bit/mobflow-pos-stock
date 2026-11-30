@@ -8,3 +8,4 @@ Build EXE após correção da importação de planilhas: 2026-11-28T23:47:00Z
 [build-exe] Rebuild Windows EXE with confirmed transfer DANFE persistence - 2026-11-29
 [build-exe] Final rebuild after transfer save-lock correction - 2026-11-29
 [build-exe] Rebuild EXE after fixing undefined options in desktop offline login flow - 2026-11-29
+[build-exe] Re-trigger build after correcting skipped workflow condition - 2026-11-30
