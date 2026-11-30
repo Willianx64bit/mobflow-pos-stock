@@ -21,14 +21,14 @@ describe("EXE local inventory fallback", () => {
   });
 
   it("paginates deterministically without losing products", () => {
-    const many = Array.from({ length: 245 }, (_, index) => product(String(index).padStart(3, "0"), `Produto ${String(index).padStart(3, "0")}`, 5));
+    const many = Array.from({ length: 125 }, (_, index) => product(String(index).padStart(3, "0"), `Produto ${String(index).padStart(3, "0")}`, 5));
     const first = buildDesktopStockCatalogPage(many);
     const second = buildDesktopStockCatalogPage(many, { cursor: first.nextCursor });
     const third = buildDesktopStockCatalogPage(many, { cursor: second.nextCursor });
-    expect(first.products).toHaveLength(100);
-    expect(second.products).toHaveLength(100);
-    expect(third.products).toHaveLength(45);
-    expect(new Set([...first.products, ...second.products, ...third.products].map((item) => item.id)).size).toBe(245);
+    expect(first.products).toHaveLength(50);
+    expect(second.products).toHaveLength(50);
+    expect(third.products).toHaveLength(25);
+    expect(new Set([...first.products, ...second.products, ...third.products].map((item) => item.id)).size).toBe(125);
     expect(third.hasMore).toBe(false);
   });
 
