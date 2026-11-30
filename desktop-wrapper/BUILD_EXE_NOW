@@ -9,3 +9,5 @@ Build EXE após correção da importação de planilhas: 2026-11-28T23:47:00Z
 [build-exe] Final rebuild after transfer save-lock correction - 2026-11-29
 [build-exe] Rebuild EXE after fixing undefined options in desktop offline login flow - 2026-11-29
 [build-exe] Re-trigger build after correcting skipped workflow condition - 2026-11-30
+
+[build-exe] Rebuild Windows EXE after complete online catalog refresh and safe IndexedDB cache replacement - 2026-11-30
