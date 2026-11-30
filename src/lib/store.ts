@@ -2286,6 +2286,43 @@ export const actions = {
   },
   async loadStockCatalogPage(filters: StockCatalogFilters = {}): Promise<StockCatalogPage> {
     if (isDesktopRuntime()) {
+      // Online EXE inventory uses the same authoritative Neon pagination and
+      // summary endpoints as the official web inventory screen. Offline mode
+      // reads the last completely committed IndexedDB catalog.
+      if (!isDesktopOffline() && cloudReady) {
+        const params = new URLSearchParams({
+          limit: "50",
+          active: filters.active === "inactive" ? "false" : filters.active === "active" ? "true" : "all",
+        });
+        if (filters.q?.trim()) params.set("q", filters.q.trim());
+        if (filters.cursor) params.set("cursor", filters.cursor);
+        if (filters.stock === "low") params.set("low", "true");
+        if (filters.stock === "negative") params.set("stock", "negative");
+        const result = await callMobFlowApi("/api/mobflow/products?" + params.toString());
+        if (!result.response.ok || result.body.ok !== true || !Array.isArray(result.body.products)) {
+          throw new Error(String(result.body.error ?? "Falha ao consultar a página do estoque no Neon."));
+        }
+        let summary: StockCatalogSummary | null = null;
+        if (filters.includeSummary !== false && !filters.cursor) {
+          const summaryResult = await callMobFlowApi("/api/mobflow/products?projection=summary");
+          const raw = summaryResult.body.summary as Record<string, unknown> | undefined;
+          if (summaryResult.response.ok && summaryResult.body.ok === true && raw) {
+            summary = {
+              total: Number(raw.total ?? 0),
+              active: Number(raw.active ?? 0),
+              inactive: Number(raw.inactive ?? 0),
+              lowStock: Number(raw.low ?? 0),
+              inventoryValue: Number(raw.value ?? 0),
+            };
+          }
+        }
+        return {
+          products: (result.body.products as Array<Record<string, unknown>>).map(mapCatalogSearchProduct).filter((product) => product.id),
+          hasMore: result.body.hasMore === true,
+          nextCursor: typeof result.body.nextCursor === "string" ? result.body.nextCursor : null,
+          summary,
+        };
+      }
       const products = await loadDesktopInventoryProducts();
       return buildDesktopStockCatalogPage(products, filters);
     }
