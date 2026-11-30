@@ -936,8 +936,7 @@ async function loadDesktopInventoryProducts(): Promise<Product[]> {
   // Online inventory reads must not trust an old IndexedDB generation as the
   // source of truth. Refresh from every Neon page, then atomically replace the
   // tenant-scoped cache; offline reads continue using the last committed copy.
-  if (!isDesktopOffline() && cloudReady && tenantId &&
-      import.meta.env["VITE_MOBFLOW_CATALOG_READ_PROVIDER"] === "neon") {
+  if (!isDesktopOffline() && cloudReady && tenantId) {
     if (desktopCatalogRefreshInFlight && desktopCatalogRefreshTenantId === tenantId) {
       return desktopCatalogRefreshInFlight;
     }
