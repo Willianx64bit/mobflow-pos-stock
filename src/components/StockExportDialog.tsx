@@ -289,7 +289,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
                 <div className="space-y-3 rounded-xl border border-border bg-background/60 px-4 py-4" aria-live="polite">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-sm font-semibold text-foreground">
-                      {progress?.stage === "verifying" ? "Conferindo integridade do catálogo…" : progress?.stage === "counting" ? "Contando produtos do catálogo…" : "Carregando produtos da Neon…"}
+                      {progress?.stage === "verifying" ? "Conferindo integridade do catálogo…" : progress?.stage === "counting" ? "Contando produtos do catálogo…" : progress?.stage === "generating" ? "Montando a planilha Excel…" : "Carregando produtos da Neon…"}
                     </span>
                     <span className="text-sm font-bold tabular-nums text-foreground">
                       {!progress || progress.stage === "counting" ? "Aguardando total…" : progress.loaded.toLocaleString("pt-BR") + " / " + progress.total.toLocaleString("pt-BR")}
@@ -341,6 +341,15 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
                       </label>
                     )) : <p className="px-4 py-10 text-center text-sm text-muted-foreground">Nenhum produto encontrado com esses filtros.</p>}
                   </div>
+                  {pageCount > 1 && (
+                    <div className="flex items-center justify-between gap-3 text-sm">
+                      <span className="text-muted-foreground">Página {currentPage + 1} de {pageCount} · exibindo até 50 produtos</span>
+                      <div className="flex gap-2">
+                        <button type="button" onClick={() => setCurrentPage((page) => Math.max(0, page - 1))} disabled={currentPage === 0} className="rounded-lg border border-border px-3 py-2 disabled:opacity-40">Anterior</button>
+                        <button type="button" onClick={() => setCurrentPage((page) => Math.min(pageCount - 1, page + 1))} disabled={currentPage >= pageCount - 1} className="rounded-lg border border-border px-3 py-2 disabled:opacity-40">Próxima</button>
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
               <section className="space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-4">
