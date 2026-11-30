@@ -11,7 +11,7 @@ export type Product = { id: string; version?: number; active?: boolean; code: st
 export type StockCatalogSummary = { total: number; active: number; inactive: number; lowStock: number; inventoryValue: number };
 export type StockCatalogPage = { products: Product[]; hasMore: boolean; nextCursor: string | null; summary: StockCatalogSummary | null };
 export type StockProductDetails = { cost: number; unitsSold: number; salesCount: number; revenue: number; costTotal: number; grossProfit: number };
-export type StockCatalogFilters = { q?: string; category?: string; active?: "all" | "active" | "inactive"; stock?: "all" | "low" | "zero" | "positive"; cursor?: string | null; includeSummary?: boolean };
+export type StockCatalogFilters = { q?: string; category?: string; active?: "all" | "active" | "inactive"; stock?: "all" | "low" | "zero" | "positive"; cursor?: string | null; includeSummary?: boolean; limit?: number; requireNeon?: boolean };
 
 const normalizeProductUnit = (unit: unknown): "kg" | "un" => {
   const value = String(unit ?? "").trim().toLowerCase();
@@ -2308,9 +2308,13 @@ export const actions = {
       // Online EXE inventory uses the same authoritative Neon pagination and
       // summary endpoints as the official web inventory screen. Offline mode
       // reads the last completely committed IndexedDB catalog.
+      if (filters.requireNeon && (isDesktopOffline() || !cloudReady)) {
+        throw new Error("A exportação do estoque exige conexão com a Neon. Conecte-se à internet e tente novamente.");
+      }
       if (!isDesktopOffline() && cloudReady) {
+        const pageLimit = Math.min(500, Math.max(1, Math.floor(filters.limit ?? 50)));
         const params = new URLSearchParams({
-          limit: "50",
+          limit: String(pageLimit),
           active: filters.active === "inactive" ? "false" : filters.active === "active" ? "true" : "all",
         });
         if (filters.q?.trim()) params.set("q", filters.q.trim());
