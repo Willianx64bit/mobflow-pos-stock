@@ -50,7 +50,12 @@ function Estoque() {
   }, [navigate]);
 
   useEffect(() => {
-    void actions.refreshCatalog().finally(() => { void refreshStockCatalog().catch(() => undefined); });
+    // loadStockCatalog already performs the authoritative full Neon refresh in
+    // the desktop runtime and reads the committed active + inactive catalog.
+    // Calling refreshCatalog first duplicated the full download on every entry.
+    void refreshStockCatalog().catch((error) => {
+      console.error("[MobFlow Stock] Could not load the inventory catalog:", error);
+    });
   }, []);
 
   const [q, setQ] = useState("");
