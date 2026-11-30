@@ -442,6 +442,9 @@ type MobFlowApiBody = {
   product?: unknown;
   hasMore?: unknown;
   nextCursor?: unknown;
+  total?: unknown;
+  snapshotAt?: unknown;
+  verifiedTotal?: unknown;
   session?: unknown;
   data?: unknown;
   stockWriteoffs?: unknown;
