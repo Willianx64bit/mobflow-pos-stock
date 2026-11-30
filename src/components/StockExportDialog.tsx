@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { actions, type Product } from "@/lib/store";
+import { collectStockCatalogSnapshot } from "@/lib/stock-export";
 
 type ExportField = "alternateCode" | "ref" | "barcode" | "description" | "quantity" | "cost" | "price";
 type QuantityMode = "any" | "greater" | "less" | "equal" | "negative";
@@ -106,57 +107,14 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
     });
   };
 
-  const loadCatalogSnapshot = async (query: string, stockFilter: "negative" | null) => {
-    const collected: Product[] = [];
-    const seenIds = new Set<string>();
-    const seenCursors = new Set<string>();
-    let cursor: string | null = null;
-    let cursorName: string | null = null;
-    let snapshotAt: string | null = "begin";
-    let expectedTotal: number | null = null;
-
-    while (true) {
-      const page = await actions.loadStockCatalogPage(query, cursor, false, 500, true, stockFilter, snapshotAt, cursorName);
-      if (!page.snapshotAt || (snapshotAt !== "begin" && page.snapshotAt !== snapshotAt)) {
-        throw new Error("A fotografia do catálogo mudou durante a exportação. Tente novamente.");
-      }
-      if (snapshotAt === "begin") {
-        if (!Number.isSafeInteger(page.total) || (page.total ?? -1) < 0) throw new Error("A Neon não informou uma quantidade válida de produtos.");
-        expectedTotal = page.total!;
-      }
-      snapshotAt = page.snapshotAt;
-      if (page.products.length > 500 || page.hasMore && page.products.length === 0) {
-        throw new Error("A paginação retornou uma página inválida. Nenhum arquivo foi gerado.");
-      }
-      for (const product of page.products) {
-        if (seenIds.has(product.id)) throw new Error("A exportação encontrou um produto repetido. Nenhum arquivo foi gerado.");
-        seenIds.add(product.id);
-        collected.push(product);
-      }
-      if (expectedTotal !== null && collected.length > expectedTotal) {
-        throw new Error("A quantidade recebida ultrapassou o total informado pela Neon. Exportação cancelada.");
-      }
-      if (!page.hasMore) break;
-      const lastProduct = page.products[page.products.length - 1];
-      if (!page.nextCursor || !lastProduct || lastProduct.id !== page.nextCursor) {
-        throw new Error("A Neon retornou um cursor inválido. Nenhum arquivo foi gerado.");
-      }
-      const cursorKey = lastProduct.name + "\u0000" + lastProduct.id;
-      if (seenCursors.has(cursorKey)) throw new Error("A paginação repetiu um cursor. Exportação interrompida para evitar um loop infinito.");
-      seenCursors.add(cursorKey);
-      cursor = page.nextCursor;
-      cursorName = lastProduct.name;
-    }
-
-    if (expectedTotal === null || collected.length !== expectedTotal) {
-      throw new Error("A exportação recebeu " + collected.length.toLocaleString("pt-BR") + " de " + (expectedTotal ?? 0).toLocaleString("pt-BR") + " produtos. O arquivo não foi concluído para evitar dados incompletos.");
-    }
-    const verifiedTotal = await actions.verifyStockCatalogSnapshot(snapshotAt!, query, false, stockFilter);
-    if (verifiedTotal !== expectedTotal) {
-      throw new Error("O estoque foi alterado durante a exportação. Por segurança, atualize a consulta e tente novamente.");
-    }
-    return collected;
-  };
+  const loadCatalogSnapshot = (query: string, stockFilter: "negative" | null) =>
+    collectStockCatalogSnapshot(
+      query,
+      stockFilter,
+      (term, cursor, filter, snapshotAt, cursorName) =>
+        actions.loadStockCatalogPage(term, cursor, false, 500, true, filter, snapshotAt, cursorName),
+      (snapshotAt, term, filter) => actions.verifyStockCatalogSnapshot(snapshotAt, term, false, filter),
+    );
 
   const applyFilters = async () => {
     if (!hasFilter || loading) return;
