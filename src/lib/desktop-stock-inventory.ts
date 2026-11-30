@@ -12,14 +12,14 @@ export function buildDesktopStockCatalogPage(products: Product[], filters: Stock
     active: products.filter((product) => product.active !== false).length,
     inactive: products.filter((product) => product.active === false).length,
     lowStock: products.filter((product) => product.stock <= product.minStock).length,
-    inventoryValue: products.reduce((sum, product) => sum + product.stock * product.price, 0),
+    inventoryValue: products.reduce((sum, product) => sum + Math.max(0, product.stock) * product.price, 0),
   };
   const query = normalize(filters.q?.trim() ?? "");
   const category = normalize(filters.category?.trim() ?? "");
   const filtered = products.filter((product) => {
     if (filters.active === "active" && product.active === false) return false;
     if (filters.active === "inactive" && product.active !== false) return false;
-    if (filters.stock === "low" && !(product.stock > 0 && product.stock <= product.minStock)) return false;
+    if (filters.stock === "low" && product.stock > product.minStock) return false;
     if (filters.stock === "zero" && product.stock > 0) return false;
     if (filters.stock === "positive" && product.stock <= 0) return false;
     if (category && !normalize(product.category ?? "").includes(category)) return false;
