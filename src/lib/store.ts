@@ -843,13 +843,83 @@ export async function confirmLastDomainCommand(): Promise<void> {
   await pending;
 }
 
+let desktopCatalogRefreshInFlight: Promise<Product[]> | null = null;
+let desktopCatalogRefreshTenantId: string | null = null;
+let desktopCatalogRefreshAt = 0;
+
+async function fetchDesktopAuthoritativeCatalog(tenantId: string): Promise<Product[]> {
+  const productsById = new Map<string, Product>();
+  const fetchStatus = async (active: "true" | "false") => {
+    let cursor: string | null = null;
+    for (let page = 0; page < 2000; page += 1) {
+      const params = new URLSearchParams({ limit: "500", active });
+      if (cursor) params.set("cursor", cursor);
+      const { response, body } = await callMobFlowApi("/api/mobflow/products?" + params.toString());
+      if (!response.ok || body.ok !== true || !Array.isArray(body.products) || typeof body.hasMore !== "boolean") {
+        throw new Error(String(body.error ?? "Não foi possível confirmar todas as páginas do catálogo no Neon."));
+      }
+      for (const raw of body.products as any[]) {
+        const id = typeof raw?.id === "string" ? raw.id : "";
+        if (!id || productsById.has(id)) {
+          throw new Error("O Neon retornou um produto sem ID ou repetido; o cache anterior foi preservado.");
+        }
+        const product: Product = {
+          id,
+          version: Number(raw.version ?? 1),
+          code: String(raw.code ?? ""),
+          barcodes: Array.isArray(raw.barcodes) ? raw.barcodes.map(String) : [],
+          ref: typeof raw.ref === "string" ? raw.ref : undefined,
+          name: String(raw.name ?? ""),
+          price: Number(raw.price ?? 0),
+          cost: Number(raw.cost ?? 0),
+          stock: Number(raw.stock ?? 0),
+          minStock: Number(raw.minStock ?? 0),
+          category: String(raw.category ?? ""),
+          unit: normalizeProductUnit(raw.unit),
+          active: raw.active !== false,
+          photoObjectKey: typeof raw.photoObjectKey === "string" ? raw.photoObjectKey : undefined,
+          photo: typeof raw.photoObjectKey === "string" ? `/api/mobflow/product-photo?productId=${encodeURIComponent(id)}` : undefined,
+        };
+        if (!product.code || !product.name || ![product.price, product.cost, product.stock, product.minStock, product.version].every(Number.isFinite)) {
+          throw new Error("O Neon retornou dados incompletos no catálogo; o cache anterior foi preservado.");
+        }
+        productsById.set(id, product);
+      }
+      if (body.hasMore !== true) return;
+      if (typeof body.nextCursor !== "string" || !body.nextCursor || body.nextCursor === cursor || body.products.length === 0) {
+        throw new Error("A paginação do catálogo não avançou corretamente; o cache anterior foi preservado.");
+      }
+      cursor = body.nextCursor;
+    }
+    throw new Error("O catálogo ultrapassou o limite seguro de páginas; o cache anterior foi preservado.");
+  };
+
+  await Promise.all([fetchStatus("true"), fetchStatus("false")]);
+  const products = [...productsById.values()];
+  if (!products.length) throw new Error("O Neon retornou um catálogo vazio; o cache anterior foi preservado.");
+
+  // Publish the new IndexedDB generation only after both active and inactive
+  // pages have been fetched and validated. A failed/incomplete download never
+  // replaces the last complete offline catalog.
+  await replaceOfflineCatalog(tenantId, (async function* () {
+    for (let index = 0; index < products.length; index += 500) {
+      yield products.slice(index, index + 500);
+    }
+  })());
+  catalogStorageReady = true;
+  desktopCatalogRefreshTenantId = tenantId;
+  desktopCatalogRefreshAt = Date.now();
+  return products;
+}
+
 async function loadDesktopInventoryProducts(): Promise<Product[]> {
   const tenantId = cloudAccountId ?? (typeof localStorage !== "undefined" ? localStorage.getItem(OWNER_KEY) : null);
+  let cachedProducts: Product[] = [];
   if (tenantId) {
     try {
       const cached = await readOfflineCatalog(tenantId);
       if (cached.hasCatalog && cached.products.length) {
-        return cached.products.map((product) => ({
+        cachedProducts = cached.products.map((product) => ({
           ...product,
           unit: normalizeProductUnit(product.unit),
           photo: product.photoObjectKey ? `/api/mobflow/product-photo?productId=${encodeURIComponent(product.id)}` : undefined,
@@ -859,6 +929,34 @@ async function loadDesktopInventoryProducts(): Promise<Product[]> {
       console.warn("[MobFlow Desktop Inventory] Local catalog read failed; trying the authenticated catalog endpoint.", error);
     }
   }
+
+  // Online inventory reads must not trust an old IndexedDB generation as the
+  // source of truth. Refresh from every Neon page, then atomically replace the
+  // tenant-scoped cache; offline reads continue using the last committed copy.
+  if (!isDesktopOffline() && cloudReady && tenantId &&
+      import.meta.env["VITE_MOBFLOW_CATALOG_READ_PROVIDER"] === "neon") {
+    if (desktopCatalogRefreshInFlight && desktopCatalogRefreshTenantId === tenantId) {
+      return desktopCatalogRefreshInFlight;
+    }
+    if (cachedProducts.length && desktopCatalogRefreshTenantId === tenantId &&
+        Date.now() - desktopCatalogRefreshAt < 120_000) {
+      return cachedProducts;
+    }
+    const refresh = fetchDesktopAuthoritativeCatalog(tenantId);
+    desktopCatalogRefreshInFlight = refresh;
+    desktopCatalogRefreshTenantId = tenantId;
+    try {
+      return await refresh;
+    } catch (error) {
+      console.error("[MobFlow Desktop Inventory] Full Neon catalog refresh failed; preserving the last verified local catalog.", error);
+      if (cachedProducts.length) return cachedProducts;
+      throw error;
+    } finally {
+      if (desktopCatalogRefreshInFlight === refresh) desktopCatalogRefreshInFlight = null;
+    }
+  }
+
+  if (cachedProducts.length) return cachedProducts;
   if (!isDesktopOffline() && cloudReady) {
     const products = await readPreviewNeonCatalog(state.products ?? [], "full", true);
     if (products.length) return products;
