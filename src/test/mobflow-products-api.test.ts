@@ -39,6 +39,15 @@ describe("Neon product catalog API",()=>{
   expect(await response.json()).toMatchObject({ok:true,products:[{id:"p1",name:"Arroz",stock:5}]});
   expect(client.query.mock.calls[1]?.[1]?.[0]).toBe(TENANT);
  });
+ it("filters negative stock in Neon before paginating catalog results",async()=>{
+  const negative={...product,stock:"-2.000"};
+  client.query.mockResolvedValueOnce(ready).mockResolvedValueOnce({rows:[negative]});
+  const response=await handlers.GET({request:req("GET",undefined,"https://mobflow.test/api/mobflow/products?active=all&stock=negative&limit=100")});
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ok:true,products:[{id:"p1",stock:-2}]});
+  expect(String(client.query.mock.calls[1]?.[0])).toContain("p.stock<0");
+  expect(client.query.mock.calls[1]?.[1]).toEqual([TENANT,"all","",null,false,null,"negative",101]);
+ });
  it("returns only compact price and stock fields for realtime refreshes",async()=>{
   client.query.mockResolvedValueOnce(ready).mockResolvedValueOnce({rows:[{id:"p1",price:"12.50",stock:"8.000"}]});
   const response=await handlers.GET({request:req("GET",undefined,"https://mobflow.test/api/mobflow/products?projection=live&limit=100")});
