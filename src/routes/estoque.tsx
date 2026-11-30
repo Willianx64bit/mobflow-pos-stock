@@ -51,7 +51,6 @@ function Estoque() {
   const [editing, setEditing] = useState<Product | null | undefined>(undefined);
   const [importing, setImporting] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [exportProducts, setExportProducts] = useState<Product[]>([]);
 
   const refreshStockCatalog = async () => {
     setLoading(true);
@@ -99,17 +98,6 @@ function Estoque() {
     }
   };
 
-  const openExport = async () => {
-    setLoadError("");
-    try {
-      const allProducts = await actions.loadStockCatalog();
-      setExportProducts(allProducts);
-      setExporting(true);
-    } catch (error) {
-      setLoadError(error instanceof Error ? error.message : "Não foi possível preparar a exportação do estoque.");
-    }
-  };
-
   useEffect(() => {
     if (sessionStorage.getItem("mobflow-management") !== "1") navigate({ to: "/gerencia" });
   }, [navigate]);
@@ -145,7 +133,7 @@ function Estoque() {
           <button onClick={() => setImporting(true)} className="rounded-lg px-3 py-2 text-[12px] font-semibold ring-1 bg-secondary ring-border text-secondary-foreground hover:bg-accent">
             ⬆ Importar planilha
           </button>
-          <button onClick={() => void openExport()} className="rounded-lg px-3 py-2 text-[12px] font-semibold ring-1 bg-secondary ring-border text-secondary-foreground hover:bg-accent">
+          <button onClick={() => setExporting(true)} className="rounded-lg px-3 py-2 text-[12px] font-semibold ring-1 bg-secondary ring-border text-secondary-foreground hover:bg-accent">
             ⬇ Exportar estoque
           </button>
           <button onClick={() => setEditing(null)} className="text-[13px] font-semibold text-primary-foreground bg-primary rounded-lg px-4 py-2 hover:bg-primary/85">
@@ -208,7 +196,7 @@ function Estoque() {
       </section>
       {editing !== undefined && <ProductForm product={editing} onClose={() => { setEditing(undefined); void refreshStockCatalog().catch(() => undefined); }} />}
       {importing && <ImportProducts onClose={() => { setImporting(false); void refreshStockCatalog().catch(() => undefined); }} />}
-      {exporting && <StockExportDialog products={exportProducts} onClose={() => { setExporting(false); setExportProducts([]); }} />}
+      {exporting && <StockExportDialog onClose={() => setExporting(false)} />}
     </div>
   );
 }
