@@ -11,6 +11,7 @@ export type Product = { id: string; version?: number; active?: boolean; code: st
 export type StockCatalogSummary = { total: number; active: number; inactive: number; lowStock: number; inventoryValue: number };
 export type StockCatalogPage = { products: Product[]; hasMore: boolean; nextCursor: string | null; summary: StockCatalogSummary | null };
 export type StockProductDetails = { cost: number; unitsSold: number; salesCount: number; revenue: number; costTotal: number; grossProfit: number };
+// The stock export negative filter is pushed to Neon, matching the official web catalog.
 export type StockCatalogFilters = { q?: string; category?: string; active?: "all" | "active" | "inactive"; stock?: "all" | "low" | "zero" | "positive" | "negative"; cursor?: string | null; includeSummary?: boolean; limit?: number; requireNeon?: boolean };
 
 const normalizeProductUnit = (unit: unknown): "kg" | "un" => {
