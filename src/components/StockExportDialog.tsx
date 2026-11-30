@@ -1,3 +1,4 @@
+// [build-exe] Rebuild Windows installer with the corrected stock export dialog.
 import { useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { actions, type Product } from "@/lib/store";
