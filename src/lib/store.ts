@@ -748,13 +748,14 @@ const mapCatalogSearchProduct = (raw: Record<string, unknown>): Product => ({
   photo: typeof raw["photoObjectKey"] === "string" ? `/api/mobflow/product-photo?productId=${encodeURIComponent(String(raw["id"]))}` : undefined,
 });
 
-export async function loadStockCatalogPage(query = "", cursor: string | null = null, onlyLow = false, limit = 50, requireNeon = false): Promise<StockCatalogPage> {
+export async function loadStockCatalogPage(query = "", cursor: string | null = null, onlyLow = false, limit = 50, requireNeon = false, stockFilter: "negative" | null = null): Promise<StockCatalogPage> {
   const term = query.trim();
   if (import.meta.env["VITE_MOBFLOW_CATALOG_READ_PROVIDER"] !== "neon" ||
       (typeof navigator !== "undefined" && !navigator.onLine)) {
     if (requireNeon) throw new Error("A exportação exige conexão com a Neon. Conecte-se à internet e tente novamente.");
     const local = [...(state.products ?? [])]
       .filter((p) => (!onlyLow || p.stock <= p.minStock) &&
+        (!stockFilter || (stockFilter === "negative" && p.stock < 0)) &&
         (!term || norm(p.name).includes(norm(term)) || p.code.includes(term) || (p.barcodes ?? []).some((code) => code.includes(term)) || norm(p.category).includes(norm(term))))
       .sort((a, b) => a.name.localeCompare(b.name, "pt-BR") || a.id.localeCompare(b.id));
     const start = cursor ? Math.max(0, local.findIndex((p) => p.id === cursor) + 1) : 0;
@@ -766,6 +767,7 @@ export async function loadStockCatalogPage(query = "", cursor: string | null = n
     if (term) params.set("q", term);
     if (cursor) params.set("cursor", cursor);
     if (onlyLow) params.set("low", "true");
+    if (stockFilter) params.set("stock", stockFilter);
     const { response, body } = await callMobFlowApi("/api/mobflow/products?" + params.toString());
     if (response.ok && Array.isArray(body.products)) {
       return {
@@ -781,6 +783,7 @@ export async function loadStockCatalogPage(query = "", cursor: string | null = n
   if (requireNeon) throw new Error("Não foi possível consultar o catálogo na Neon.");
   const fallback = [...(state.products ?? [])]
     .filter((p) => (!onlyLow || p.stock <= p.minStock) &&
+        (!stockFilter || (stockFilter === "negative" && p.stock < 0)) &&
       (!term || norm(p.name).includes(norm(term)) || p.code.includes(term) || (p.barcodes ?? []).some((code) => code.includes(term)) || norm(p.category).includes(norm(term))))
     .sort((a, b) => a.name.localeCompare(b.name, "pt-BR") || a.id.localeCompare(b.id));
   const start = cursor ? Math.max(0, fallback.findIndex((p) => p.id === cursor) + 1) : 0;
