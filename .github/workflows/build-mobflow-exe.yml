@@ -17,6 +17,8 @@ on:
       - "src/routes/baixa-produtos.tsx"
       - "src/components/LoginScreen.tsx"
       - "src/components/AppHeader.tsx"
+      - "src/components/StockExportDialog.tsx"
+      - "src/routes/estoque.tsx"
       - "src/lib/store.ts"
       - "src/lib/sync-outbox.ts"
       - "src/routes/api/mobflow/receivables.ts"
