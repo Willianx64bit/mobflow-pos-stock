@@ -118,7 +118,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
       const found: Product[] = [];
       let cursor: string | null = null;
       do {
-        const page = await actions.loadStockCatalogPage({ q: search.trim(), cursor, includeSummary: false, limit: 100, requireNeon: true });
+        const page = await actions.loadStockCatalogPage({ q: search.trim(), cursor, includeSummary: false, limit: 100, requireNeon: true, stock: quantityMode === "negative" ? "negative" : "all" });
         found.push(...page.products);
         cursor = page.hasMore ? page.nextCursor : null;
         if (page.hasMore && !cursor) throw new Error("A consulta retornou uma paginação inválida.");
