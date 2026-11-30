@@ -36,6 +36,7 @@ function Cell({ value, onSave, money, danger, weight }: { value: number; onSave:
   );
 }
 
+// EXE stock export/import parity: use the same Neon-backed flows as the official web inventory.
 function Estoque() {
   const navigate = useNavigate();
   const [catalogProducts, setCatalogProducts] = useState<Product[]>([]);
