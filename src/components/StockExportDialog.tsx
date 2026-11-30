@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import * as XLSX from "xlsx";
-import type { Product } from "@/lib/store";
+import { isOfflineMode, type Product } from "@/lib/store";
+import { loadOnlineStockSnapshot, type StockExportProgress } from "@/lib/stock-export";
 
 type ExportField = "alternateCode" | "ref" | "barcode" | "description" | "quantity" | "cost" | "price";
 type QuantityMode = "any" | "greater" | "less" | "equal" | "negative";
@@ -68,7 +69,7 @@ export function StockExportDialog({ products, onClose }: { products: Product[]; 
   const [quantityValue, setQuantityValue] = useState("0");
   const [currentPage, setCurrentPage] = useState(0);
   const [exporting, setExporting] = useState(false);
-  const [exportProgress, setExportProgress] = useState<{ loaded: number; total: number } | null>(null);
+  const [exportProgress, setExportProgress] = useState<StockExportProgress | null>(null);
   const [exportError, setExportError] = useState("");
 
   const hasSearch = search.trim().length > 0 || quantityMode !== "any";
@@ -108,13 +109,21 @@ export function StockExportDialog({ products, onClose }: { products: Product[]; 
   });
 
   const exportAllProducts = async () => {
-    if (exporting || !products.length || !selectedFields.length) return;
+    const offline = isOfflineMode();
+    if (exporting || (!products.length && offline) || !selectedFields.length) return;
     setExporting(true);
     setExportError("");
-    setExportProgress({ loaded: 0, total: products.length });
+    setExportProgress({ loaded: 0, total: 0, stage: offline ? "generating" : "counting" });
     try {
-      await createAndDownloadStockWorkbook(products, selectedFields, (loaded, total) => {
-        setExportProgress({ loaded, total });
+      // Online: exporta a fotografia íntegra da Neon, sem preencher o estado visual.
+      // Offline: mantém a cópia local verificada que sustenta o funcionamento do EXE.
+      const catalog = offline
+        ? products
+        : await loadOnlineStockSnapshot((progress) => setExportProgress(progress));
+      if (!catalog.length) throw new Error("Nenhum produto encontrado para exportar.");
+      setExportProgress({ loaded: 0, total: catalog.length, stage: "generating" });
+      await createAndDownloadStockWorkbook(catalog, selectedFields, (loaded, total) => {
+        setExportProgress({ loaded, total, stage: "generating" });
       });
       onClose();
     } catch (error) {
@@ -129,10 +138,10 @@ export function StockExportDialog({ products, onClose }: { products: Product[]; 
     if (!selectedFields.length || !exportProducts.length || exporting) return;
     setExporting(true);
     setExportError("");
-    setExportProgress({ loaded: 0, total: exportProducts.length });
+    setExportProgress({ loaded: 0, total: exportProducts.length, stage: "generating" });
     try {
       await createAndDownloadStockWorkbook(exportProducts, selectedFields, (loaded, total) => {
-        setExportProgress({ loaded, total });
+        setExportProgress({ loaded, total, stage: "generating" });
       });
       onClose();
     } catch (error) {
@@ -200,22 +209,22 @@ export function StockExportDialog({ products, onClose }: { products: Product[]; 
                 </label>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <button type="button" onClick={() => void exportAllProducts()} disabled={exporting || !products.length || !selectedFields.length} className="rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground disabled:opacity-50">
-                  {exporting && exportProgress?.total === products.length ? "Montando Excel…" : "Exportar todos os produtos"}
+                <button type="button" onClick={() => void exportAllProducts()} disabled={exporting || (isOfflineMode() && !products.length) || !selectedFields.length} className="rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground disabled:opacity-50">
+                  {exporting ? "Exportando…" : "Exportar todos os produtos"}
                 </button>
-                <span className="text-xs text-muted-foreground">{products.length.toLocaleString("pt-BR")} produto(s) no catálogo · exportação em lotes de 1.000</span>
+                <span className="text-xs text-muted-foreground">{products.length.toLocaleString("pt-BR")} produto(s) em cache local · consulta online em lotes de 500</span>
               </div>
 
               {exporting && exportProgress && (
                 <div className="space-y-2 rounded-xl border border-border bg-background/60 px-4 py-3" aria-live="polite">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-foreground">Montando a planilha Excel…</span>
+                    <span className="text-sm font-semibold text-foreground">{exportProgress.stage === "counting" ? "Contando produtos na Neon…" : exportProgress.stage === "loading" ? "Carregando catálogo da Neon…" : exportProgress.stage === "verifying" ? "Conferindo integridade do catálogo…" : "Montando a planilha Excel…"}</span>
                     <span className="text-sm font-bold tabular-nums text-foreground">{exportProgress.loaded.toLocaleString("pt-BR")} / {exportProgress.total.toLocaleString("pt-BR")}</span>
                   </div>
                   <div role="progressbar" aria-label="Progresso da exportação do estoque" aria-valuemin={0} aria-valuemax={100} aria-valuenow={exportProgress.total ? Math.floor(exportProgress.loaded / exportProgress.total * 100) : 0} className="h-2.5 overflow-hidden rounded-full bg-muted">
                     <div className="h-full rounded-full bg-primary transition-[width] duration-200" style={{ width: (exportProgress.total ? exportProgress.loaded / exportProgress.total * 100 : 0) + "%" }} />
                   </div>
-                  <p className="text-xs text-muted-foreground">Os produtos são adicionados ao arquivo em blocos de 1.000, sem renderizar o catálogo inteiro na lista.</p>
+                  <p className="text-xs text-muted-foreground">{exportProgress.stage === "counting" ? "Obtendo o total esperado antes de iniciar a exportação." : exportProgress.stage === "loading" ? "A consulta avança em lotes de até 500 produtos, sem carregar todos na tela." : exportProgress.stage === "verifying" ? "Validando o total e a fotografia do catálogo antes de liberar o arquivo." : "Os produtos são adicionados ao Excel em blocos de 1.000."}</p>
                 </div>
               )}
               {exportError && <p role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive">{exportError}</p>}
