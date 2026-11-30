@@ -17,6 +17,24 @@ const normalizeProductUnit = (unit: unknown): "kg" | "un" => {
   const value = String(unit ?? "").trim().toLowerCase();
   return ["kg", "quilo", "quilograma", "peso", "weight", "kg/g"].includes(value) ? "kg" : "un";
 };
+
+const mapCatalogSearchProduct = (raw: Record<string, unknown>): Product => ({
+  id: String(raw["id"] ?? ""),
+  version: Number(raw["version"] ?? 1),
+  code: String(raw["code"] ?? ""),
+  barcodes: Array.isArray(raw["barcodes"]) ? raw["barcodes"].map(String) : [],
+  ref: typeof raw["ref"] === "string" ? raw["ref"] : undefined,
+  name: String(raw["name"] ?? ""),
+  price: Number(raw["price"] ?? 0),
+  cost: Number(raw["cost"] ?? 0),
+  stock: Number(raw["stock"] ?? 0),
+  minStock: Number(raw["minStock"] ?? 0),
+  category: String(raw["category"] ?? ""),
+  unit: normalizeProductUnit(raw["unit"]),
+  active: raw["active"] !== false,
+  photoObjectKey: typeof raw["photoObjectKey"] === "string" ? raw["photoObjectKey"] : undefined,
+  photo: typeof raw["photoObjectKey"] === "string" ? `/api/mobflow/product-photo?productId=${encodeURIComponent(String(raw["id"]))}` : undefined,
+});
 export type Promotion = { id: string; productId: string; productName: string; originalPrice: number; promoPrice: number; startsAt: string; endsAt: string; version?: number; updatedAt?: string; eventId?: string };
 export type PromotionEvent = { event_id: string; sequence: string; entity_id: string; payload: { operation?: "create" | "update" | "delete"; promotionId?: string; version?: number; promotion?: Record<string, unknown> }; created_at: string };
 export type CartItem = { productId: string; qty: number };
