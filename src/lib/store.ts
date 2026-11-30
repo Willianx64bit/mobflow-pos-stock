@@ -731,7 +731,7 @@ export async function searchCatalogProducts(query: string, limit = 50): Promise<
 
 
 export type StockCatalogSummary = { total: number; active: number; inactive: number; low: number; value: number };
-export type StockCatalogPage = { products: Product[]; nextCursor: string | null; hasMore: boolean; total?: number; snapshotAt?: string };
+export type StockCatalogPage = { products: Product[]; nextCursor: string | null; hasMore: boolean; total?: number | undefined; snapshotAt?: string | undefined };
 
 const mapCatalogSearchProduct = (raw: Record<string, unknown>): Product => ({
   id: String(raw["id"] ?? ""),
