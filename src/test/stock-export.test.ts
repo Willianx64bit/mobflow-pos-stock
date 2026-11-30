@@ -33,6 +33,7 @@ describe("stock export snapshot collector", () => {
         ...(start === 0 ? { total: products.length } : {}),
       };
     });
+    const onProgress = vi.fn();
     const verify = vi.fn(async (snapshot: string, query: string, filter: "negative" | null) => {
       expect(snapshot).toBe(snapshotAt);
       expect(query).toBe("");
@@ -40,12 +41,13 @@ describe("stock export snapshot collector", () => {
       return products.length;
     });
 
-    const result = await collectStockCatalogSnapshot("", null, loadPage, verify);
+    const result = await collectStockCatalogSnapshot("", null, loadPage, verify, onProgress);
 
     expect(result).toHaveLength(30010);
     expect(new Set(result.map((item) => item.id)).size).toBe(30010);
     expect(loadPage).toHaveBeenCalledTimes(61);
     expect(verify).toHaveBeenCalledTimes(1);
+    expect(onProgress).toHaveBeenLastCalledWith({ loaded: 30010, total: 30010, stage: "verifying" });
   });
 
   it("stops if a page claims to have more records but is short", async () => {

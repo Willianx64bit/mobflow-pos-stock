@@ -1,6 +1,7 @@
 import type { Product, StockCatalogPage } from "@/lib/store";
 
 export type StockExportFilter = "negative" | null;
+export type StockExportProgress = { loaded: number; total: number; stage: "loading" | "verifying" };
 export type StockExportPageLoader = (
   query: string,
   cursor: string | null,
@@ -21,6 +22,7 @@ export async function collectStockCatalogSnapshot(
   stockFilter: StockExportFilter,
   loadPage: StockExportPageLoader,
   verifySnapshot: StockExportSnapshotVerifier,
+  onProgress?: (progress: StockExportProgress) => void,
 ): Promise<Product[]> {
   const collected: Product[] = [];
   const seenIds = new Set<string>();
@@ -53,6 +55,7 @@ export async function collectStockCatalogSnapshot(
       seenIds.add(product.id);
       collected.push(product);
     }
+    onProgress?.({ loaded: collected.length, total: expectedTotal ?? 0, stage: "loading" });
     if (expectedTotal !== null && collected.length > expectedTotal) {
       throw new Error("A quantidade recebida ultrapassou o total informado pela Neon. Exportação cancelada.");
     }
@@ -78,6 +81,7 @@ export async function collectStockCatalogSnapshot(
       " produtos. O arquivo não foi concluído para evitar dados incompletos.",
     );
   }
+  onProgress?.({ loaded: collected.length, total: expectedTotal, stage: "verifying" });
   const verifiedTotal = await verifySnapshot(snapshotAt, query, stockFilter);
   if (verifiedTotal !== expectedTotal) {
     throw new Error("O estoque foi alterado durante a exportação. Por segurança, atualize a consulta e tente novamente.");

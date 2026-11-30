@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { actions, type Product } from "@/lib/store";
-import { collectStockCatalogSnapshot } from "@/lib/stock-export";
+import { collectStockCatalogSnapshot, type StockExportProgress } from "@/lib/stock-export";
 
 type ExportField = "alternateCode" | "ref" | "barcode" | "description" | "quantity" | "cost" | "price";
 type QuantityMode = "any" | "greater" | "less" | "equal" | "negative";
@@ -43,6 +43,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
   const [quantityValue, setQuantityValue] = useState("0");
   const [loading, setLoading] = useState(false);
   const [loadingMode, setLoadingMode] = useState<"filters" | "all" | null>(null);
+  const [progress, setProgress] = useState<StockExportProgress | null>(null);
   const [error, setError] = useState("");
   const [hasApplied, setHasApplied] = useState(false);
   const [allProductsLoaded, setAllProductsLoaded] = useState(false);
@@ -114,6 +115,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
       (term, cursor, filter, snapshotAt, cursorName) =>
         actions.loadStockCatalogPage(term, cursor, false, 500, true, filter, snapshotAt, cursorName),
       (snapshotAt, term, filter) => actions.verifyStockCatalogSnapshot(snapshotAt, term, false, filter),
+      setProgress,
     );
 
   const applyFilters = async () => {
@@ -122,6 +124,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
     const stockFilter = quantityMode === "negative" ? "negative" : null;
     setLoading(true);
     setLoadingMode("filters");
+    setProgress({ loaded: 0, total: 0, stage: "loading" });
     setError("");
     setHasApplied(false);
     setAllProductsLoaded(false);
@@ -134,6 +137,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
     } finally {
       setLoading(false);
       setLoadingMode(null);
+      setProgress(null);
     }
   };
 
@@ -141,6 +145,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
     if (loading || !window.confirm("Exportar todos os produtos pode demorar dependendo do tamanho do catálogo. Deseja continuar?")) return;
     setLoading(true);
     setLoadingMode("all");
+    setProgress({ loaded: 0, total: 0, stage: "loading" });
     setError("");
     setHasApplied(false);
     setAllProductsLoaded(false);
@@ -159,6 +164,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
     } finally {
       setLoading(false);
       setLoadingMode(null);
+      setProgress(null);
     }
   };
 
@@ -247,7 +253,38 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
               </div>
               <p className="text-xs text-muted-foreground">A busca na Neon só acontece ao aplicar um filtro. Exportar todos exige confirmação e pode demorar em catálogos grandes.</p>
 
-              {loading && <p className="rounded-lg border border-border px-4 py-5 text-center text-sm text-muted-foreground">Consultando produtos na Neon…</p>}
+              {loading && (
+                <div className="space-y-3 rounded-xl border border-border bg-background/60 px-4 py-4" aria-live="polite">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-foreground">
+                      {progress?.stage === "verifying" ? "Conferindo integridade do catálogo…" : progress?.total ? "Carregando produtos da Neon…" : "Contando produtos do catálogo…"}
+                    </span>
+                    <span className="text-sm font-bold tabular-nums text-foreground">
+                      {progress && progress.total > 0
+                        ? progress.loaded.toLocaleString("pt-BR") + " / " + progress.total.toLocaleString("pt-BR")
+                        : "Aguardando total…"}
+                    </span>
+                  </div>
+                  <div
+                    role="progressbar"
+                    aria-label="Progresso da exportação do estoque"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={progress && progress.total > 0 ? Math.min(100, Math.floor(progress.loaded / progress.total * 100)) : progress?.stage === "verifying" ? 100 : 0}
+                    className="h-2.5 overflow-hidden rounded-full bg-muted"
+                  >
+                    <div
+                      className="h-full rounded-full bg-primary transition-[width] duration-200"
+                      style={{ width: progress && progress.total > 0 ? Math.min(100, progress.loaded / progress.total * 100) + "%" : progress?.stage === "verifying" ? "100%" : "0%" }}
+                    />
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {progress?.stage === "verifying"
+                      ? "Todos os registros chegaram. Conferindo se o catálogo permaneceu íntegro antes de liberar a exportação."
+                      : "A contagem é atualizada a cada lote de produtos. O arquivo só será liberado após a conferência final."}
+                  </p>
+                </div>
+              )}
               {error && <p role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive">{error}</p>}
               {!loading && hasApplied && (
                 <>
