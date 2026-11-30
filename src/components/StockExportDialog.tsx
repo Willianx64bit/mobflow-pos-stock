@@ -260,7 +260,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
                       {progress?.stage === "verifying" ? "Conferindo integridade do catálogo…" : progress?.stage === "counting" ? "Contando produtos do catálogo…" : "Carregando produtos da Neon…"}
                     </span>
                     <span className="text-sm font-bold tabular-nums text-foreground">
-                      {progress?.stage === "counting" ? "Aguardando total…" : progress?.loaded.toLocaleString("pt-BR") + " / " + progress?.total.toLocaleString("pt-BR")}
+                      {!progress || progress.stage === "counting" ? "Aguardando total…" : progress.loaded.toLocaleString("pt-BR") + " / " + progress.total.toLocaleString("pt-BR")}
                     </span>
                   </div>
                   <div
