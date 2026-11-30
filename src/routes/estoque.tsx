@@ -201,3 +201,5 @@ function Estoque() {
     </div>
   );
 }
+
+// [build-exe] Rebuild installer with the corrected stock export dialog.
