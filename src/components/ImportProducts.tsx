@@ -128,7 +128,7 @@ export function ImportProducts({ onClose }: { onClose: () => void }) {
           try {
             const response = await fetch("/api/mobflow/products", {
               method: "POST",
-              headers: { "Content-Type": "application/vnd.mobflow.batch+json" },
+              headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ items }),
             });
             const result = await response.json().catch(() => null);
