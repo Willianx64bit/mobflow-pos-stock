@@ -105,6 +105,7 @@ function errorResponse(e:unknown){
 }
 async function getProducts(request:Request){
  if(process.env["MOBFLOW_AUTH_PROVIDER"]!=="better-auth")return Response.json({ok:false,error:"O catálogo Neon ainda não está habilitado neste ambiente.",code:"catalog_provider_disabled"},{status:503});
+ // [build-exe] Keep negative-stock export filtering server-side without changing the EXE cursor contract.
  const u=new URL(request.url),raw=u.searchParams.get("limit")??"50";
  if(!/^\d+$/.test(raw)||Number(raw)<1)return Response.json({ok:false,error:"Limite inválido.",code:"invalid_product_query"},{status:400});
  const limit=Math.min(Number(raw),500),cursor=u.searchParams.get("cursor"),q=(u.searchParams.get("q")??"").trim().slice(0,100),barcode=(u.searchParams.get("barcode")??"").trim(),active=u.searchParams.get("active"),projection=u.searchParams.get("projection"),stockFilter=u.searchParams.get("stock");
