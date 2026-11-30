@@ -5,6 +5,7 @@ import { collectStockCatalogSnapshot, type StockExportProgress } from "@/lib/sto
 
 type ExportField = "alternateCode" | "ref" | "barcode" | "description" | "quantity" | "cost" | "price";
 type QuantityMode = "any" | "greater" | "less" | "equal" | "negative";
+const PAGE_SIZE = 50;
 
 const allFields: ExportField[] = ["alternateCode", "ref", "barcode", "description", "quantity", "cost", "price"];
 const fieldLabels: Record<ExportField, string> = {
@@ -33,6 +34,33 @@ export function buildStockExportRows(products: Product[], selected: ExportField[
   return { columns, rows };
 }
 
+async function createAndDownloadStockWorkbook(products: Product[], selected: ExportField[], onProgress: (loaded: number, total: number) => void) {
+  if (!selected.length) throw new Error("Selecione ao menos uma coluna para exportar.");
+  const columns = selected.map((field) => fieldLabels[field]);
+  const sheet = XLSX.utils.aoa_to_sheet([columns]);
+  const chunkSize = 1000;
+  for (let offset = 0; offset < products.length; offset += chunkSize) {
+    const chunk = products.slice(offset, offset + chunkSize);
+    const { rows } = buildStockExportRows(chunk, selected);
+    XLSX.utils.sheet_add_aoa(sheet, rows, { origin: -1 });
+    onProgress(Math.min(offset + chunk.length, products.length), products.length);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  sheet["!cols"] = columns.map((column) => ({ wch: Math.max(16, column.length + 3) }));
+  selected.forEach((field, columnIndex) => {
+    if (field === "barcode" || field === "alternateCode" || field === "ref") {
+      for (let rowIndex = 2; rowIndex <= products.length + 1; rowIndex++) {
+        const address = XLSX.utils.encode_cell({ r: rowIndex - 1, c: columnIndex });
+        const cell = sheet[address];
+        if (cell) { cell.t = "s"; cell.z = "@"; cell.v = String(cell.v ?? ""); }
+      }
+    }
+  });
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, sheet, "Estoque");
+  XLSX.writeFile(workbook, "mobflow-exportacao-estoque.xlsx");
+}
+
 export function StockExportDialog({ onClose }: { onClose: () => void }) {
   const [selectedFields, setSelectedFields] = useState<ExportField[]>(["barcode", "description", "quantity"]);
   const [selectedProducts, setSelectedProducts] = useState<string[]>([]);
@@ -47,6 +75,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState("");
   const [hasApplied, setHasApplied] = useState(false);
   const [allProductsLoaded, setAllProductsLoaded] = useState(false);
+  const [currentPage, setCurrentPage] = useState(0);
 
   const hasFilter = search.trim().length > 0 || quantityMode !== "any";
   const filteredProducts = useMemo(() => {
@@ -62,8 +91,10 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
     });
   }, [products, quantityMode, quantityValue]);
 
+  const pageCount = Math.max(1, Math.ceil(filteredProducts.length / PAGE_SIZE));
+  const visibleProducts = filteredProducts.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
   const allFieldsSelected = selectedFields.length === allFields.length;
-  const allVisibleProductsSelected = filteredProducts.length > 0 && filteredProducts.every((product) => selectedProducts.includes(product.id));
+  const allVisibleProductsSelected = visibleProducts.length > 0 && visibleProducts.every((product) => selectedProducts.includes(product.id));
   const exportProducts = Object.values(selectedProductMap);
 
   const toggleField = (field: ExportField) => setSelectedFields((current) =>
@@ -71,15 +102,15 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
   );
   const toggleVisibleProducts = () => {
     if (allVisibleProductsSelected) {
-      const visibleIds = new Set(filteredProducts.map((product) => product.id));
+      const visibleIds = new Set(visibleProducts.map((product) => product.id));
       setSelectedProducts((current) => current.filter((id) => !visibleIds.has(id)));
       setSelectedProductMap((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !visibleIds.has(id))));
       return;
     }
-    setSelectedProducts((current) => Array.from(new Set([...current, ...filteredProducts.map((product) => product.id)])));
+    setSelectedProducts((current) => Array.from(new Set([...current, ...visibleProducts.map((product) => product.id)])));
     setSelectedProductMap((current) => ({
       ...current,
-      ...Object.fromEntries(filteredProducts.map((product) => [product.id, product])),
+      ...Object.fromEntries(visibleProducts.map((product) => [product.id, product])),
     }));
   };
 
@@ -131,6 +162,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
     try {
       const found = await loadCatalogSnapshot(query, stockFilter);
       setProducts(found);
+      setCurrentPage(0);
       setHasApplied(true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível buscar os produtos na Neon.");
@@ -251,7 +283,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
                   {loadingMode === "all" ? "Carregando todos…" : "Exportar todos os produtos"}
                 </button>
               </div>
-              <p className="text-xs text-muted-foreground">A busca na Neon só acontece ao aplicar um filtro. Exportar todos exige confirmação e pode demorar em catálogos grandes.</p>
+              <p className="text-xs text-muted-foreground">A lista exibe até 50 produtos por página. “Exportar todos” consulta o catálogo completo na Neon e gera o Excel diretamente, sem preencher a tela com os 30 mil registros.</p>
 
               {loading && (
                 <div className="space-y-3 rounded-xl border border-border bg-background/60 px-4 py-4" aria-live="polite">
@@ -296,7 +328,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
                     </label>
                   </div>
                   <div className="max-h-[360px] overflow-auto rounded-xl border border-border">
-                    {filteredProducts.length ? filteredProducts.map((product) => (
+                    {filteredProducts.length ? visibleProducts.map((product) => (
                       <label key={product.id} className="flex min-h-14 cursor-pointer items-center gap-3 border-b border-border/60 px-4 py-2 last:border-0 hover:bg-accent/60">
                         <input type="checkbox" checked={selectedProducts.includes(product.id)} onChange={() => toggleProduct(product)} className="h-4 w-4 shrink-0 accent-primary" />
                         <span className="min-w-0 flex-1">
