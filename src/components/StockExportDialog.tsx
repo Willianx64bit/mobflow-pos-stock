@@ -124,7 +124,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
     const stockFilter = quantityMode === "negative" ? "negative" : null;
     setLoading(true);
     setLoadingMode("filters");
-    setProgress({ loaded: 0, total: 0, stage: "loading" });
+    setProgress({ loaded: 0, total: 0, stage: "counting" });
     setError("");
     setHasApplied(false);
     setAllProductsLoaded(false);
@@ -257,12 +257,10 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
                 <div className="space-y-3 rounded-xl border border-border bg-background/60 px-4 py-4" aria-live="polite">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-sm font-semibold text-foreground">
-                      {progress?.stage === "verifying" ? "Conferindo integridade do catálogo…" : progress?.total ? "Carregando produtos da Neon…" : "Contando produtos do catálogo…"}
+                      {progress?.stage === "verifying" ? "Conferindo integridade do catálogo…" : progress?.stage === "counting" ? "Contando produtos do catálogo…" : "Carregando produtos da Neon…"}
                     </span>
                     <span className="text-sm font-bold tabular-nums text-foreground">
-                      {progress && progress.total > 0
-                        ? progress.loaded.toLocaleString("pt-BR") + " / " + progress.total.toLocaleString("pt-BR")
-                        : "Aguardando total…"}
+                      {progress?.stage === "counting" ? "Aguardando total…" : progress?.loaded.toLocaleString("pt-BR") + " / " + progress?.total.toLocaleString("pt-BR")}
                     </span>
                   </div>
                   <div
@@ -281,7 +279,9 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
                   <p className="text-xs text-muted-foreground">
                     {progress?.stage === "verifying"
                       ? "Todos os registros chegaram. Conferindo se o catálogo permaneceu íntegro antes de liberar a exportação."
-                      : "A contagem é atualizada a cada lote de produtos. O arquivo só será liberado após a conferência final."}
+                      : progress?.stage === "counting"
+                        ? "Consultando a quantidade total no catálogo antes de iniciar os lotes."
+                        : "A contagem é atualizada a cada lote de produtos. O arquivo só será liberado após a conferência final."}
                   </p>
                 </div>
               )}

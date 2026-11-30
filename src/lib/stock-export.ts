@@ -1,7 +1,7 @@
 import type { Product, StockCatalogPage } from "@/lib/store";
 
 export type StockExportFilter = "negative" | null;
-export type StockExportProgress = { loaded: number; total: number; stage: "loading" | "verifying" };
+export type StockExportProgress = { loaded: number; total: number; stage: "counting" | "loading" | "verifying" };
 export type StockExportPageLoader = (
   query: string,
   cursor: string | null,
