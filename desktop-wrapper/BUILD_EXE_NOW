@@ -13,3 +13,5 @@ Build EXE após correção da importação de planilhas: 2026-11-28T23:47:00Z
 [build-exe] Rebuild Windows EXE after complete online catalog refresh and safe IndexedDB cache replacement - 2026-11-30
 
 [build-exe] Rebuild EXE after adding offline search index refresh for complete catalog - 2026-11-30
+
+[build-exe] Rebuild EXE to validate full 30010-product catalog refresh and preserve offline cache - 2026-11-30T16:30Z
