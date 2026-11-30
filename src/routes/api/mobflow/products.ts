@@ -79,7 +79,7 @@ async function getProducts(request:Request){
  if(process.env["MOBFLOW_AUTH_PROVIDER"]!=="better-auth")return Response.json({ok:false,error:"O catálogo Neon ainda não está habilitado neste ambiente.",code:"catalog_provider_disabled"},{status:503});
  const u=new URL(request.url),raw=u.searchParams.get("limit")??"50";
  if(!/^\d+$/.test(raw)||Number(raw)<1)return Response.json({ok:false,error:"Limite inválido.",code:"invalid_product_query"},{status:400});
- const limit=Math.min(Number(raw),100),cursor=u.searchParams.get("cursor"),q=(u.searchParams.get("q")??"").trim().slice(0,100),active=u.searchParams.get("active"),projection=u.searchParams.get("projection"),lowParam=u.searchParams.get("low");
+ const limit=Math.min(Number(raw),100),cursor=u.searchParams.get("cursor"),q=(u.searchParams.get("q")??"").trim().slice(0,100),active=u.searchParams.get("active"),projection=u.searchParams.get("projection"),lowParam=u.searchParams.get("low"),stockFilter=u.searchParams.get("stock");
  let codes:string[]|null=null;
  const rawCodes=u.searchParams.get("codes");
  if(rawCodes!==null){
@@ -90,7 +90,7 @@ async function getProducts(request:Request){
   }catch(error){if(error instanceof ProductApiError)throw error;fail("Lista de códigos inválida.",400,"invalid_product_query");}
  }
  const liveOnly=projection==="live",summaryOnly=projection==="summary",low=lowParam==="true";
- if(cursor&&cursor.length>160||active!==null&&active!=="true"&&active!=="false"&&active!=="all"||projection!==null&&!liveOnly&&!summaryOnly||lowParam!==null&&lowParam!=="true"&&lowParam!=="false"||(codes&&(liveOnly||summaryOnly)))return Response.json({ok:false,error:"Filtro inválido.",code:"invalid_product_query"},{status:400});
+ if(cursor&&cursor.length>160||active!==null&&active!=="true"&&active!=="false"&&active!=="all"||projection!==null&&!liveOnly&&!summaryOnly||lowParam!==null&&lowParam!=="true"&&lowParam!=="false"||stockFilter!==null&&stockFilter!=="negative"||(stockFilter!==null&&(liveOnly||summaryOnly))||(codes&&(liveOnly||summaryOnly)))return Response.json({ok:false,error:"Filtro inválido.",code:"invalid_product_query"},{status:400});
  let tx:any=null;
  try{
   tx=await beginAuthenticatedTransaction(request);const c=tx.client;await ready(c);
@@ -118,8 +118,9 @@ async function getProducts(request:Request){
       "AND ($4::text IS NULL OR (p.name,p.id)>(SELECT cp.name,cp.id FROM public.products cp WHERE cp.tenant_id=p.tenant_id AND cp.id=$4)) "+
       "AND ($5::boolean=false OR p.stock<=p.min_stock) "+
       "AND ($6::text[] IS NULL OR p.code=ANY($6::text[])) "+
-      "GROUP BY p.tenant_id,p.id ORDER BY p.name,p.id LIMIT $7",
-      [tx.identity.accountId,active??"true",q,cursor,low,codes,limit+1]);
+      "AND ($7::text IS NULL OR ($7::text='negative' AND p.stock<0)) "+
+      "GROUP BY p.tenant_id,p.id ORDER BY p.name,p.id LIMIT $8",
+      [tx.identity.accountId,active??"true",q,cursor,low,codes,stockFilter,limit+1]);
   const more=result.rows.length>limit,rows=result.rows.slice(0,limit);
   await releaseTransaction(c,true);tx=null;
   return Response.json({ok:true,products:liveOnly?rows.map((r:any)=>({id:r.id,price:Number(r.price),stock:Number(r.stock)})):rows.map(mapProduct),nextCursor:more?rows[rows.length-1].id:null,hasMore:more});
