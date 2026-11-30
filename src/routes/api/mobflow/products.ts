@@ -371,5 +371,5 @@ async function deleteProduct(request:Request){
  }catch(e){if(tx)await releaseTransaction(tx.client,false).catch(()=>{});return errorResponse(e);}
 }
 export const Route=createFileRoute("/api/mobflow/products")({server:{handlers:{
- GET:({request})=>getProducts(request),POST:({request})=>request.headers.get("content-type")?.includes("application/vnd.mobflow.batch+json")?writeProductsBatch(request):writeProduct(request,"POST"),PATCH:({request})=>writeProduct(request,"PATCH"),DELETE:({request})=>deleteProduct(request)
+ GET:({request})=>getProducts(request),POST:({request})=>request.clone().json().then((body:any)=>Array.isArray(body?.items)?writeProductsBatch(request):writeProduct(request,"POST")).catch(()=>writeProduct(request,"POST")),PATCH:({request})=>writeProduct(request,"PATCH"),DELETE:({request})=>deleteProduct(request)
 }}});
