@@ -11,7 +11,7 @@ export function buildDesktopStockCatalogPage(products: Product[], filters: Stock
     total: products.length,
     active: products.filter((product) => product.active !== false).length,
     inactive: products.filter((product) => product.active === false).length,
-    lowStock: products.filter((product) => product.active !== false && product.stock <= product.minStock).length,
+    lowStock: products.filter((product) => product.stock <= product.minStock).length,
     inventoryValue: products.reduce((sum, product) => sum + product.stock * product.price, 0),
   };
   const query = normalize(filters.q?.trim() ?? "");
@@ -31,7 +31,7 @@ export function buildDesktopStockCatalogPage(products: Product[], filters: Stock
   }).sort((a, b) => a.name.localeCompare(b.name, "pt-BR") || a.id.localeCompare(b.id));
   const cursorIndex = filters.cursor ? filtered.findIndex((product) => product.id === filters.cursor) : -1;
   const start = cursorIndex >= 0 ? cursorIndex + 1 : 0;
-  const page = filtered.slice(start, start + 100);
+  const page = filtered.slice(start, start + 50);
   const hasMore = start + page.length < filtered.length;
   return {
     products: page,
