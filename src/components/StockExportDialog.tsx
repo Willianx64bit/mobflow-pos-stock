@@ -145,7 +145,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
     if (loading || !window.confirm("Exportar todos os produtos pode demorar dependendo do tamanho do catálogo. Deseja continuar?")) return;
     setLoading(true);
     setLoadingMode("all");
-    setProgress({ loaded: 0, total: 0, stage: "loading" });
+    setProgress({ loaded: 0, total: 0, stage: "counting" });
     setError("");
     setHasApplied(false);
     setAllProductsLoaded(false);
