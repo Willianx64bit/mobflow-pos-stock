@@ -35,6 +35,7 @@ describe("EXE local inventory fallback", () => {
   it("applies active and stock filters", () => {
     expect(buildDesktopStockCatalogPage(products, { active: "inactive" }).products.map((item) => item.id)).toEqual(["4"]);
     expect(buildDesktopStockCatalogPage(products, { stock: "zero" }).products.map((item) => item.id)).toEqual(["3"]);
-    expect(buildDesktopStockCatalogPage(products, { stock: "low" }).products.map((item) => item.id)).toEqual(["2"]);
+    // Low stock follows the web API rule: stock <= minimum, including zero-stock products.
+    expect(buildDesktopStockCatalogPage(products, { stock: "low" }).products.map((item) => item.id)).toEqual(["2", "3"]);
   });
 });
