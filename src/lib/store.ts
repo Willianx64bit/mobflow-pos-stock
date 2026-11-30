@@ -2297,7 +2297,6 @@ export const actions = {
         if (filters.q?.trim()) params.set("q", filters.q.trim());
         if (filters.cursor) params.set("cursor", filters.cursor);
         if (filters.stock === "low") params.set("low", "true");
-        if (filters.stock === "negative") params.set("stock", "negative");
         const result = await callMobFlowApi("/api/mobflow/products?" + params.toString());
         if (!result.response.ok || result.body.ok !== true || !Array.isArray(result.body.products)) {
           throw new Error(String(result.body.error ?? "Falha ao consultar a página do estoque no Neon."));
