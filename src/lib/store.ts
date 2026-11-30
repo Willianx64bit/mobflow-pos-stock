@@ -18,6 +18,7 @@ const normalizeProductUnit = (unit: unknown): "kg" | "un" => {
   return ["kg", "quilo", "quilograma", "peso", "weight", "kg/g"].includes(value) ? "kg" : "un";
 };
 
+// Keep the EXE's Neon stock-page mapper aligned with the official web catalog projection.
 const mapCatalogSearchProduct = (raw: Record<string, unknown>): Product => ({
   id: String(raw["id"] ?? ""),
   version: Number(raw["version"] ?? 1),
