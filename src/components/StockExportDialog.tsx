@@ -183,16 +183,15 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
     setAllProductsLoaded(false);
     try {
       const all = await loadCatalogSnapshot("", null);
-      setProducts(all);
-      setSelectedProducts((current) => Array.from(new Set([...current, ...all.map((product) => product.id)])));
-      setSelectedProductMap((current) => ({
-        ...current,
-        ...Object.fromEntries(all.map((product) => [product.id, product])),
-      }));
-      setHasApplied(true);
-      setAllProductsLoaded(true);
+      if (!all.length) throw new Error("Nenhum produto encontrado para exportar.");
+      setProgress({ loaded: 0, total: all.length, stage: "generating" });
+      await createAndDownloadStockWorkbook(all, selectedFields, (loaded, total) => {
+        setProgress({ loaded, total, stage: "generating" });
+      });
+      onClose();
+      return;
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Não foi possível carregar todos os produtos da Neon.");
+      setError(cause instanceof Error ? cause.message : "Não foi possível exportar todos os produtos da Neon.");
     } finally {
       setLoading(false);
       setLoadingMode(null);
