@@ -16,6 +16,7 @@ export function buildDesktopStockCatalogPage(products: Product[], filters: Stock
   };
   const query = normalize(filters.q?.trim() ?? "");
   const category = normalize(filters.category?.trim() ?? "");
+  // Match the official Neon inventory endpoint: the low-stock filter includes zero stock (stock <= minStock).
   const filtered = products.filter((product) => {
     if (filters.active === "active" && product.active === false) return false;
     if (filters.active === "inactive" && product.active !== false) return false;
