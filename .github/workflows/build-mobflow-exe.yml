@@ -18,6 +18,8 @@ on:
       - "src/components/LoginScreen.tsx"
       - "src/components/AppHeader.tsx"
       - "src/components/StockExportDialog.tsx"
+      - "src/lib/stock-export.ts"
+      - "src/lib/stock-export.test.ts"
       - "src/routes/estoque.tsx"
       - "src/lib/store.ts"
       - "src/lib/sync-outbox.ts"
@@ -89,7 +91,7 @@ jobs:
 
       - name: Testar fila offline e transações Neon
         working-directory: ${{ github.workspace }}
-        run: npm test -- src/test/sync-outbox.test.ts src/test/mobflow-bidirectional-sync.test.ts src/lib/sync-event-apply.test.ts src/test/mobflow-sales-command.test.ts src/test/mobflow-cash-command.test.ts src/test/mobflow-stock-command.test.ts src/test/mobflow-receivables-command.test.ts src/test/offline-fiado-auth.test.ts src/test/offline-preparation.test.ts src/test/pix-offline-payload.test.ts src/test/stock-movement-changes-api.test.ts src/test/realtime-reconnect.test.ts src/lib/cash-sync.test.ts
+        run: npm test -- src/lib/stock-export.test.ts src/test/sync-outbox.test.ts src/test/mobflow-bidirectional-sync.test.ts src/lib/sync-event-apply.test.ts src/test/mobflow-sales-command.test.ts src/test/mobflow-cash-command.test.ts src/test/mobflow-stock-command.test.ts src/test/mobflow-receivables-command.test.ts src/test/offline-fiado-auth.test.ts src/test/offline-preparation.test.ts src/test/pix-offline-payload.test.ts src/test/stock-movement-changes-api.test.ts src/test/realtime-reconnect.test.ts src/lib/cash-sync.test.ts
 
       - name: Instalar dependências do empacotador Windows
         run: npm install
