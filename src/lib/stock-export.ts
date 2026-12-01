@@ -6,14 +6,6 @@ export type StockExportProgress = {
   stage: "counting" | "loading" | "verifying" | "generating";
 };
 
-type ExportPage = {
-  products: Product[];
-  nextCursor: string | null;
-  hasMore: boolean;
-  total?: number;
-  snapshotAt: string;
-};
-
 export async function loadVerifiedStockExport(
   onProgress?: (progress: StockExportProgress) => void,
   fetcher: typeof fetch = fetch,
