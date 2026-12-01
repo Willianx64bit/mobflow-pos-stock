@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { actions, type Product } from "@/lib/store";
+import { loadVerifiedStockExport, type StockExportProgress } from "@/lib/stock-export";
 
 type ExportField = "alternateCode" | "ref" | "barcode" | "description" | "quantity" | "cost" | "price";
 type QuantityMode = "any" | "greater" | "less" | "equal" | "negative";
@@ -45,7 +46,9 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
   const [loadingMode, setLoadingMode] = useState<"filters" | "all" | null>(null);
   const [error, setError] = useState("");
   const [hasApplied, setHasApplied] = useState(false);
-  const [allProductsLoaded, setAllProductsLoaded] = useState(false);
+  const [allExportProducts, setAllExportProducts] = useState<Product[] | null>(null);
+  const [page, setPage] = useState(1);
+  const [exportProgress, setExportProgress] = useState<StockExportProgress | null>(null);
 
   const hasFilter = search.trim().length > 0 || quantityMode !== "any";
   const filteredProducts = useMemo(() => {
@@ -62,13 +65,17 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
   }, [products, quantityMode, quantityValue]);
 
   const allFieldsSelected = selectedFields.length === allFields.length;
+  const pageSize = 50;
+  const pageCount = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
+  const visibleProducts = filteredProducts.slice((page - 1) * pageSize, page * pageSize);
   const allVisibleProductsSelected = filteredProducts.length > 0 && filteredProducts.every((product) => selectedProducts.includes(product.id));
-  const exportProducts = Object.values(selectedProductMap);
+  const exportProducts = allExportProducts ?? Object.values(selectedProductMap);
 
   const toggleField = (field: ExportField) => setSelectedFields((current) =>
     current.includes(field) ? current.filter((item) => item !== field) : [...current, field]
   );
   const toggleVisibleProducts = () => {
+    setAllExportProducts(null);
     if (allVisibleProductsSelected) {
       const visibleIds = new Set(filteredProducts.map((product) => product.id));
       setSelectedProducts((current) => current.filter((id) => !visibleIds.has(id)));
@@ -83,6 +90,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
   };
 
   const toggleProduct = (product: Product) => {
+    setAllExportProducts(null);
     const isSelected = selectedProducts.includes(product.id);
     setSelectedProducts((current) => isSelected
       ? current.filter((id) => id !== product.id)
@@ -99,6 +107,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
   };
 
   const removeSelectedProduct = (id: string) => {
+    setAllExportProducts(null);
     setSelectedProducts((current) => current.filter((item) => item !== id));
     setSelectedProductMap((current) => {
       const next = { ...current };
@@ -113,7 +122,8 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
     setLoadingMode("filters");
     setError("");
     setHasApplied(false);
-    setAllProductsLoaded(false);
+    setAllExportProducts(null);
+    setPage(1);
     try {
       const found: Product[] = [];
       let cursor: string | null = null;
@@ -134,56 +144,65 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
   };
 
   const loadAllProducts = async () => {
-    if (loading || !window.confirm("Exportar todos os produtos pode demorar dependendo do tamanho do catálogo. Deseja continuar?")) return;
+    if (loading || !window.confirm("Exportar todos os produtos do catálogo? A lista da tela não será preenchida com todos os registros.")) return;
     setLoading(true);
     setLoadingMode("all");
     setError("");
     setHasApplied(false);
-    setAllProductsLoaded(false);
+    setAllExportProducts(null);
+    setExportProgress({ loaded: 0, total: 0, stage: "counting" });
     try {
-      const all: Product[] = [];
-      let cursor: string | null = null;
-      do {
-        const page = await actions.loadStockCatalogPage({ q: "", cursor, includeSummary: false, limit: 100, requireNeon: true });
-        all.push(...page.products);
-        cursor = page.hasMore ? page.nextCursor : null;
-        if (page.hasMore && !cursor) throw new Error("A consulta retornou uma paginação inválida.");
-      } while (cursor);
+      const all = await loadVerifiedStockExport((progress) => setExportProgress(progress));
       if (!all.length) throw new Error("Nenhum produto foi retornado pelo catálogo.");
-      setProducts(all);
-      setSelectedProducts((current) => Array.from(new Set([...current, ...all.map((product) => product.id)])));
-      setSelectedProductMap((current) => ({
-        ...current,
-        ...Object.fromEntries(all.map((product) => [product.id, product])),
-      }));
-      setHasApplied(true);
-      setAllProductsLoaded(true);
+      setAllExportProducts(all);
+      setPage(1);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Não foi possível carregar todos os produtos da Neon.");
+      setError(cause instanceof Error ? cause.message : "Não foi possível carregar e conferir todos os produtos da Neon.");
     } finally {
       setLoading(false);
       setLoadingMode(null);
+      setExportProgress(null);
     }
   };
 
-  const download = () => {
-    if (!selectedFields.length || !exportProducts.length) return;
-    const { columns, rows } = buildStockExportRows(exportProducts, selectedFields);
-    const sheet = XLSX.utils.aoa_to_sheet([columns, ...rows]);
-    sheet["!cols"] = columns.map((column) => ({ wch: Math.max(16, column.length + 3) }));
-    selectedFields.forEach((field, columnIndex) => {
-      if (field === "barcode" || field === "alternateCode" || field === "ref") {
-        for (let rowIndex = 2; rowIndex <= rows.length + 1; rowIndex++) {
-          const address = XLSX.utils.encode_cell({ r: rowIndex - 1, c: columnIndex });
-          const cell = sheet[address];
-          if (cell) { cell.t = "s"; cell.z = "@"; cell.v = String(cell.v ?? ""); }
-        }
+  const download = async () => {
+    if (!selectedFields.length || !exportProducts.length || loading) return;
+    setLoading(true);
+    setLoadingMode("all");
+    setError("");
+    setExportProgress({ loaded: 0, total: exportProducts.length, stage: "generating" });
+    try {
+      const { columns } = buildStockExportRows([], selectedFields);
+      const sheet = XLSX.utils.aoa_to_sheet([columns]);
+      const chunkSize = 1000;
+      for (let offset = 0; offset < exportProducts.length; offset += chunkSize) {
+        const chunk = exportProducts.slice(offset, offset + chunkSize);
+        const { rows } = buildStockExportRows(chunk, selectedFields);
+        XLSX.utils.sheet_add_aoa(sheet, rows, { origin: { r: offset + 1, c: 0 } });
+        setExportProgress({ loaded: Math.min(offset + chunk.length, exportProducts.length), total: exportProducts.length, stage: "generating" });
+        await new Promise((resolve) => setTimeout(resolve, 0));
       }
-    });
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, sheet, "Estoque");
-    XLSX.writeFile(workbook, "mobflow-exportacao-estoque.xlsx");
-    onClose();
+      sheet["!cols"] = columns.map((column) => ({ wch: Math.max(16, column.length + 3) }));
+      selectedFields.forEach((field, columnIndex) => {
+        if (field === "barcode" || field === "alternateCode" || field === "ref") {
+          for (let rowIndex = 2; rowIndex <= exportProducts.length + 1; rowIndex++) {
+            const address = XLSX.utils.encode_cell({ r: rowIndex - 1, c: columnIndex });
+            const cell = sheet[address];
+            if (cell) { cell.t = "s"; cell.z = "@"; cell.v = String(cell.v ?? ""); }
+          }
+        }
+      });
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, sheet, "Estoque");
+      XLSX.writeFile(workbook, "mobflow-exportacao-estoque.xlsx");
+      onClose();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível gerar a planilha.");
+    } finally {
+      setLoading(false);
+      setLoadingMode(null);
+      setExportProgress(null);
+    }
   };
 
   const checkClass = "flex min-h-11 items-center gap-3 rounded-lg border border-border/70 bg-background/40 px-3 py-2 text-sm text-foreground hover:bg-accent cursor-pointer";
@@ -251,19 +270,23 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
               </div>
               <p className="text-xs text-muted-foreground">A busca na Neon só acontece ao aplicar um filtro. Exportar todos exige confirmação e pode demorar em catálogos grandes.</p>
 
-              {loading && <p className="rounded-lg border border-border px-4 py-5 text-center text-sm text-muted-foreground">Consultando produtos na Neon…</p>}
+              {loading && <div className="rounded-lg border border-border px-4 py-5 text-sm text-muted-foreground">
+                <div className="mb-2 flex justify-between gap-3"><span>{exportProgress?.stage === "counting" ? "Contando produtos na Neon…" : exportProgress?.stage === "loading" ? "Carregando catálogo…" : exportProgress?.stage === "verifying" ? "Conferindo integridade…" : "Gerando arquivo Excel…"}</span><span>{exportProgress?.total ? `${Math.round((exportProgress.loaded / exportProgress.total) * 100)}%` : "…"}</span></div>
+                <div className="h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary transition-all" style={{ width: `${exportProgress?.total ? Math.min(100, (exportProgress.loaded / exportProgress.total) * 100) : 4}%` }} /></div>
+                <p className="mt-2 text-xs">{exportProgress?.loaded.toLocaleString("pt-BR") ?? 0} / {exportProgress?.total.toLocaleString("pt-BR") ?? 0} produtos</p>
+              </div>}
               {error && <p role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive">{error}</p>}
               {!loading && hasApplied && (
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <span className="text-sm font-semibold text-foreground">{filteredProducts.length.toLocaleString("pt-BR")} produto(s) encontrado(s){allProductsLoaded ? " · catálogo completo" : ""}</span>
+                    <span className="text-sm font-semibold text-foreground">{filteredProducts.length.toLocaleString("pt-BR")} produto(s) encontrado(s)</span>
                     <label className="flex min-h-10 items-center gap-3 rounded-lg px-2 text-sm font-semibold text-foreground hover:bg-accent cursor-pointer">
                       <input type="checkbox" checked={allVisibleProductsSelected} onChange={toggleVisibleProducts} disabled={!filteredProducts.length} className="h-4 w-4 accent-primary" />
                       Selecionar todos os encontrados
                     </label>
                   </div>
                   <div className="max-h-[360px] overflow-auto rounded-xl border border-border">
-                    {filteredProducts.length ? filteredProducts.map((product) => (
+                    {visibleProducts.length ? visibleProducts.map((product) => (
                       <label key={product.id} className="flex min-h-14 cursor-pointer items-center gap-3 border-b border-border/60 px-4 py-2 last:border-0 hover:bg-accent/60">
                         <input type="checkbox" checked={selectedProducts.includes(product.id)} onChange={() => toggleProduct(product)} className="h-4 w-4 shrink-0 accent-primary" />
                         <span className="min-w-0 flex-1">
@@ -276,6 +299,14 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
                       </label>
                     )) : <p className="px-4 py-10 text-center text-sm text-muted-foreground">Nenhum produto encontrado com esses filtros.</p>}
                   </div>
+                  {filteredProducts.length > pageSize && <div className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
+                    <span>Página {page} de {pageCount} · exibindo até 50 produtos</span>
+                    <div className="flex gap-2">
+                      <button type="button" onClick={() => setPage((value) => Math.max(1, value - 1))} disabled={page <= 1} className="rounded-md border border-border px-3 py-1.5 disabled:opacity-40">Anterior</button>
+                      <button type="button" onClick={() => setPage((value) => Math.min(pageCount, value + 1))} disabled={page >= pageCount} className="rounded-md border border-border px-3 py-1.5 disabled:opacity-40">Próxima</button>
+                    </div>
+                  </div>}
+                  </div>
                 </>
               )}
               <section className="space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-4">
@@ -283,9 +314,9 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
                   <h4 className="font-semibold text-foreground">Produtos selecionados</h4>
                   <span className="rounded-full bg-primary/10 px-3 py-1 text-sm font-bold text-foreground">{exportProducts.length.toLocaleString("pt-BR")} produto(s)</span>
                 </div>
-                {exportProducts.length ? (
+                {allExportProducts ? <p className="rounded-lg border border-primary/30 bg-background px-3 py-6 text-center text-sm text-muted-foreground">Catálogo completo conferido: <strong className="text-foreground">{allExportProducts.length.toLocaleString("pt-BR")} produtos</strong>. Os produtos não são adicionados à lista visual; serão incluídos diretamente no Excel.</p> : exportProducts.length ? (
                   <div className="max-h-[240px] overflow-auto rounded-lg border border-border bg-background">
-                    {exportProducts.map((product) => (
+                    {exportProducts.slice(0, 50).map((product) => (
                       <div key={product.id} className="flex min-h-12 items-center gap-3 border-b border-border/60 px-3 py-2 last:border-0">
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-medium text-foreground">{product.name}</span>
@@ -296,6 +327,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
                       </div>
                     ))}
                   </div>
+                  {exportProducts.length > 50 && <p className="mt-2 text-xs text-muted-foreground">Mostrando os primeiros 50 de {exportProducts.length.toLocaleString("pt-BR")} produtos selecionados.</p>}
                 ) : <p className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground">Os produtos que você selecionar aparecerão aqui. Eles continuarão na lista mesmo quando fizer uma nova pesquisa.</p>}
               </section>
               {!loading && !hasApplied && !error && <p className="rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">Aplique um filtro para buscar produtos ou escolha “Exportar todos os produtos”.</p>}
