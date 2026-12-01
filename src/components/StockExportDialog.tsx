@@ -273,7 +273,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
                   {loadingMode === "filters" ? "Buscando…" : "Aplicar filtros"}
                 </button>
                 <button type="button" onClick={() => void loadAllProducts()} disabled={loading} className="rounded-lg border border-border px-4 py-2.5 text-sm font-semibold text-foreground hover:bg-accent disabled:opacity-50">
-                  {loadingMode === "all" ? "Carregando todos…" : "Exportar todos os produtos"}
+                  {loadingMode === "all" ? (exportProgress?.stage === "generating" ? "Gerando Excel…" : "Carregando todos…") : "Exportar todos os produtos"}
                 </button>
               </div>
               <p className="text-xs text-muted-foreground">A busca na Neon só acontece ao aplicar um filtro. Exportar todos exige confirmação e pode demorar em catálogos grandes.</p>
