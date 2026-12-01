@@ -109,7 +109,7 @@ async function getProductsExportSnapshot(request:Request){
  const limit=Math.min(Number(raw),500),snapshotParam=u.searchParams.get("snapshot")??"begin",verify=u.searchParams.get("verify")==="true",cursor=u.searchParams.get("cursor");
  if(cursor&&cursor.length>160)return Response.json({ok:false,error:"Cursor inválido.",code:"invalid_product_cursor"},{status:400});
  if(snapshotParam!=="begin"&&(!Number.isFinite(Date.parse(snapshotParam))||snapshotParam.length>80))return Response.json({ok:false,error:"Fotografia do catálogo inválida.",code:"invalid_product_snapshot"},{status:400});
- if(verify&&(!cursor===false||snapshotParam==="begin"))return Response.json({ok:false,error:"Conferência inválida.",code:"invalid_product_snapshot"},{status:400});
+ if(verify&&(cursor!==null||snapshotParam==="begin"))return Response.json({ok:false,error:"Conferência inválida.",code:"invalid_product_snapshot"},{status:400});
  let tx:any=null;
  try{
   tx=await beginAuthenticatedTransaction(request);const c=tx.client;await ready(c);
