@@ -126,12 +126,20 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
     setPage(1);
     try {
       const found: Product[] = [];
+      const seenIds = new Set<string>();
+      const seenCursors = new Set<string>();
       let cursor: string | null = null;
       do {
-        const page = await actions.loadStockCatalogPage({ q: search.trim(), cursor, includeSummary: false, limit: 100, requireNeon: true, stock: quantityMode === "negative" ? "negative" : "all" });
-        found.push(...page.products);
-        cursor = page.hasMore ? page.nextCursor : null;
-        if (page.hasMore && !cursor) throw new Error("A consulta retornou uma paginação inválida.");
+        const page = await actions.loadStockCatalogPage({ q: search.trim(), cursor, includeSummary: false, limit: 500, requireNeon: true, stock: quantityMode === "negative" ? "negative" : "all" });
+        for (const product of page.products) {
+          if (!product.id || seenIds.has(product.id)) throw new Error("A consulta encontrou produto duplicado ou sem identificação.");
+          seenIds.add(product.id);
+          found.push(product);
+        }
+        const nextCursor = page.hasMore ? page.nextCursor : null;
+        if (page.hasMore && (!nextCursor || seenCursors.has(nextCursor))) throw new Error("A consulta retornou um cursor inválido ou repetido.");
+        if (nextCursor) seenCursors.add(nextCursor);
+        cursor = nextCursor;
       } while (cursor);
       setProducts(found);
       setHasApplied(true);
