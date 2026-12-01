@@ -103,8 +103,51 @@ function errorResponse(e:unknown){
  if(c==="42P01"||c==="42501")return Response.json({ok:false,error:"Catálogo indisponível neste ambiente.",code:"catalog_schema_not_ready"},{status:503});
  return jsonError(e);
 }
+async function getProductsExportSnapshot(request:Request){
+ const u=new URL(request.url),raw=u.searchParams.get("limit")??"500";
+ if(!/^\\d+$/.test(raw)||Number(raw)<1)return Response.json({ok:false,error:"Limite inválido.",code:"invalid_product_query"},{status:400});
+ const limit=Math.min(Number(raw),500),snapshotParam=u.searchParams.get("snapshot")??"begin",verify=u.searchParams.get("verify")==="true",cursor=u.searchParams.get("cursor");
+ if(cursor&&cursor.length>160)return Response.json({ok:false,error:"Cursor inválido.",code:"invalid_product_cursor"},{status:400});
+ if(snapshotParam!=="begin"&&(!Number.isFinite(Date.parse(snapshotParam))||snapshotParam.length>80))return Response.json({ok:false,error:"Fotografia do catálogo inválida.",code:"invalid_product_snapshot"},{status:400});
+ if(verify&&(!cursor===false||snapshotParam==="begin"))return Response.json({ok:false,error:"Conferência inválida.",code:"invalid_product_snapshot"},{status:400});
+ let tx:any=null;
+ try{
+  tx=await beginAuthenticatedTransaction(request);const c=tx.client;await ready(c);
+  const snapshotAt=snapshotParam==="begin"
+   ? String((await c.query("SELECT transaction_timestamp()::text AS snapshot_at")).rows[0]?.snapshot_at??"")
+   : snapshotParam;
+  if(!snapshotAt||!Number.isFinite(Date.parse(snapshotAt)))fail("Não foi possível iniciar a fotografia do catálogo.",503,"catalog_snapshot_unavailable");
+  const countSql="SELECT COUNT(*)::text AS total FROM public.products p WHERE p.tenant_id=$1 AND p.created_at<=$2::timestamptz AND p.updated_at<=$2::timestamptz";
+  if(verify){
+   const counted=await c.query(countSql,[tx.identity.accountId,snapshotAt]);
+   const verifiedTotal=Number(counted.rows[0]?.total??0);
+   if(!Number.isSafeInteger(verifiedTotal)||verifiedTotal<0)fail("A Neon retornou uma contagem inválida.",503,"catalog_count_invalid");
+   await releaseTransaction(c,true);tx=null;
+   return Response.json({ok:true,snapshotAt,verifiedTotal});
+  }
+  let total:number|undefined;
+  if(snapshotParam==="begin"){
+   const counted=await c.query(countSql,[tx.identity.accountId,snapshotAt]);
+   total=Number(counted.rows[0]?.total??0);
+   if(!Number.isSafeInteger(total)||total<0)fail("A Neon retornou uma contagem inválida.",503,"catalog_count_invalid");
+  }
+  const cursorPosition=cursor?decodeProductCursor(cursor):null;
+  if(cursor&&!cursorPosition)fail("Cursor de exportação inválido.",400,"invalid_product_cursor");
+  const result=await c.query(
+   "SELECT p.id,p.code,p.name,p.reference,p.unit,p.price::text,p.cost::text,p.stock::text,p.min_stock::text,p.category,p.photo_object_key,p.active,p.version::text,p.created_at::text AS created_at,p.updated_at,COALESCE(array_agg(b.barcode) FILTER(WHERE b.barcode IS NOT NULL),ARRAY[]::text[]) AS barcodes "+
+   "FROM public.products p LEFT JOIN public.product_barcodes b ON b.tenant_id=p.tenant_id AND b.product_id=p.id "+
+   "WHERE p.tenant_id=$1 AND p.created_at<=$2::timestamptz AND p.updated_at<=$2::timestamptz "+
+   "AND ($3::timestamptz IS NULL OR (p.created_at,p.id)>($3::timestamptz,$4::text)) "+
+   "GROUP BY p.tenant_id,p.id ORDER BY p.created_at,p.id LIMIT $5",
+   [tx.identity.accountId,snapshotAt,cursorPosition?.createdAt??null,cursorPosition?.id??null,limit+1]);
+  const more=result.rows.length>limit,rows=result.rows.slice(0,limit);
+  await releaseTransaction(c,true);tx=null;
+  return Response.json({ok:true,products:rows.map(mapProduct),nextCursor:more?encodeProductCursor(rows[rows.length-1]):null,hasMore:more,snapshotAt,...(total===undefined?{}:{total})});
+ }catch(e){if(tx)await releaseTransaction(tx.client,false).catch(()=>{});return errorResponse(e);}
+}
 async function getProducts(request:Request){
  if(process.env["MOBFLOW_AUTH_PROVIDER"]!=="better-auth")return Response.json({ok:false,error:"O catálogo Neon ainda não está habilitado neste ambiente.",code:"catalog_provider_disabled"},{status:503});
+ if(new URL(request.url).searchParams.get("export")==="snapshot")return getProductsExportSnapshot(request);
  // [build-exe] Keep negative-stock export filtering server-side without changing the EXE cursor contract.
  const u=new URL(request.url),raw=u.searchParams.get("limit")??"50";
  if(!/^\d+$/.test(raw)||Number(raw)<1)return Response.json({ok:false,error:"Limite inválido.",code:"invalid_product_query"},{status:400});
