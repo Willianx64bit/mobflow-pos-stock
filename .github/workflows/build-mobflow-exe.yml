@@ -8,12 +8,16 @@ on:
       - packaging/windows-exe-neon
       - desktop/local-runtime-foundation
       - desktop/catalog-offline-scale
+      - desktop/exe-fast-export-integrity
     paths:
       - "desktop-wrapper/**"
       - "desktop-wrapper/BUILD_EXE_NOW"
       - "src/routes/__root.tsx"
       - "src/routes/index.tsx"
       - "src/routes/estoque.tsx"
+      - "src/components/StockExportDialog.tsx"
+      - "src/lib/stock-export.ts"
+      - "src/lib/stock-export.test.ts"
       - "src/routes/api/mobflow/products.ts"
       - "src/components/ImportProducts.tsx"
       - "src/lib/product-catalog.ts"
@@ -56,7 +60,7 @@ on:
       - "src/test/product-search.test.ts"
       - "src/test/mobflow-products-api.test.ts"
       - "src/test/mobflow-products-inventory-api.test.ts"
-      - "src/test/mobflow-products-details-api.test.ts"
+      - "src/test/mobflow-products-details-api.test.ts src/lib/stock-export.test.ts"
       - "src/test/mobflow-receivables-command.test.ts"
       - "public/mobflow-desktop-sw.js"
       - "public/mobflow-icon.svg"
