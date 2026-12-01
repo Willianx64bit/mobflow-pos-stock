@@ -105,7 +105,7 @@ function errorResponse(e:unknown){
 }
 async function getProductsExportSnapshot(request:Request){
  const u=new URL(request.url),raw=u.searchParams.get("limit")??"500";
- if(!/^\\d+$/.test(raw)||Number(raw)<1)return Response.json({ok:false,error:"Limite inválido.",code:"invalid_product_query"},{status:400});
+ if(!/^\d+$/.test(raw)||Number(raw)<1)return Response.json({ok:false,error:"Limite inválido.",code:"invalid_product_query"},{status:400});
  const limit=Math.min(Number(raw),500),snapshotParam=u.searchParams.get("snapshot")??"begin",verify=u.searchParams.get("verify")==="true",cursor=u.searchParams.get("cursor");
  if(cursor&&cursor.length>160)return Response.json({ok:false,error:"Cursor inválido.",code:"invalid_product_cursor"},{status:400});
  if(snapshotParam!=="begin"&&(!Number.isFinite(Date.parse(snapshotParam))||snapshotParam.length>80))return Response.json({ok:false,error:"Fotografia do catálogo inválida.",code:"invalid_product_snapshot"},{status:400});
