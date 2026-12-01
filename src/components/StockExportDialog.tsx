@@ -306,7 +306,6 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
                       <button type="button" onClick={() => setPage((value) => Math.min(pageCount, value + 1))} disabled={page >= pageCount} className="rounded-md border border-border px-3 py-1.5 disabled:opacity-40">Próxima</button>
                     </div>
                   </div>}
-                  </div>
                 </>
               )}
               <section className="space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-4">
@@ -315,6 +314,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
                   <span className="rounded-full bg-primary/10 px-3 py-1 text-sm font-bold text-foreground">{exportProducts.length.toLocaleString("pt-BR")} produto(s)</span>
                 </div>
                 {allExportProducts ? <p className="rounded-lg border border-primary/30 bg-background px-3 py-6 text-center text-sm text-muted-foreground">Catálogo completo conferido: <strong className="text-foreground">{allExportProducts.length.toLocaleString("pt-BR")} produtos</strong>. Os produtos não são adicionados à lista visual; serão incluídos diretamente no Excel.</p> : exportProducts.length ? (
+                  <>
                   <div className="max-h-[240px] overflow-auto rounded-lg border border-border bg-background">
                     {exportProducts.slice(0, 50).map((product) => (
                       <div key={product.id} className="flex min-h-12 items-center gap-3 border-b border-border/60 px-3 py-2 last:border-0">
@@ -328,6 +328,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
                     ))}
                   </div>
                   {exportProducts.length > 50 && <p className="mt-2 text-xs text-muted-foreground">Mostrando os primeiros 50 de {exportProducts.length.toLocaleString("pt-BR")} produtos selecionados.</p>}
+                  </>
                 ) : <p className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground">Os produtos que você selecionar aparecerão aqui. Eles continuarão na lista mesmo quando fizer uma nova pesquisa.</p>}
               </section>
               {!loading && !hasApplied && !error && <p className="rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">Aplique um filtro para buscar produtos ou escolha “Exportar todos os produtos”.</p>}
