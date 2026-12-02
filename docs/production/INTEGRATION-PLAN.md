@@ -87,3 +87,33 @@ Não copiar arquivos grandes do desktop por cima da migration sem revisão. Não
 - Criado `.github/workflows/integration-validation.yml` para executar `bun install --frozen-lockfile`, `bun run test` e `bun run build` em pushes da branch de integração e PRs para `migration/neon-preparation`.
 - O primeiro deploy Vercel do commit anterior ficou `READY`; o commit que adiciona o workflow está com Preview em construção no momento desta atualização.
 - A Vercel executa o build de aplicação, mas isso não substitui Vitest. O resultado do GitHub Actions ainda precisa ser confirmado; não declarar testes verdes antes do check aparecer.
+
+
+## Atualização real da integração offline (2026-12-02 — branch de trabalho)
+A auditoria anterior foi superada por ports seletivos. Os itens abaixo estão implementados na branch de integração, mas ainda precisam de teste manual no EXE real antes de qualquer merge:
+
+- `src/lib/product-catalog.ts` foi trazido como módulo isolado de IndexedDB por tenant. A hidratação desktop baixa o catálogo ativo/inativo em páginas de até 500 itens, usando snapshot estável e cursor por nome/ID; antes de concluir a geração, confere a contagem no Neon. Falha ou interrupção preserva o catálogo ativo anterior.
+- `store.ts` grava deltas de produto no catálogo offline quando estoque/preço/produto muda, sem substituir o snapshot completo em cada operação.
+- A preparação offline verifica `OWNER_KEY`, catálogo não vazio, coleções de vendas/caixa/estoque/operações, dados da empresa, chave Pix e validade máxima de 7 dias. A abertura offline restaura somente o snapshot da empresa autorizada, rejeitando cache incompleto, inválido ou vencido.
+- `__root.tsx` passou a reconhecer o runtime Electron, guardar autorização local criptografada apenas para operador PDV (sem salvar senha/cookie/token), restaurar a sessão local quando a API remota está indisponível e manter gerente online-only. A reconexão valida `/api/mobflow/session-context` e o `accountId`; não confia apenas em `navigator.onLine`.
+- A fila desktop tenta primeiro a transação Neon com chave idempotente estável. Só falha de transporte permite guardar o comando na outbox durável IndexedDB (com backup local de recuperação); erro HTTP de sessão/regra de negócio não é disfarçado como offline.
+- `performSyncNow` agora também executa `flushSyncOutbox` no caminho em que a sincronização incremental ainda está desabilitada. Ao reconectar, restaura backup, permite retry solicitado, envia pendências e atualiza o estado local após confirmação. A validade do cache só é renovada quando a fila está sem pendências/falhas.
+- Checkout no EXE aplica venda e baixa de estoque somente após confirmação do Neon ou persistência durável da outbox; o carrinho só é limpo se continuar igual ao snapshot enviado. A venda local fica marcada como `pending` ou `synced`, e a tela lê o estado final da store para não exibir “venda salva offline” em uma venda online.
+- Recebimento de fiado usa domínio `receivables` e só aparece no estado local depois de confirmação online ou persistência offline. A chave idempotente acompanha o pagamento.
+- Caixa, ajuste de estoque, baixa e transferência receberam caminhos de fila offline no runtime desktop, com atualização local após a confirmação/persistência; as ações de caixa e ajuste impedem atualização otimista quando não foi possível preparar a fila.
+- A busca do PDV reavalia o modo offline ao receber o evento de mudança de conectividade, usando o catálogo local completo; a pesquisa remota não é chamada enquanto a sessão estiver offline.
+
+### Validação automatizada confirmada
+- Commit validado: `234d82175b250c9be20111c54878100e65c9b4bf`.
+- GitHub Actions — workflow `Integration validation`, run `46882882842`: sucesso.
+- Testes: 184 passaram em 24 arquivos.
+- Build de produção: sucesso.
+- Vercel Preview: `READY` para o commit acima; URL `https://mobflow-pos-stock-ovciu9b2y-willianx64bit.vercel.app`.
+- Branch de integração: 33 commits à frente de `migration/neon-preparation`, zero atrás. PR #41 continua draft e sem merge.
+
+### Pendências reais
+1. Teste manual do fluxo completo no EXE: login online, preparação de catálogo, fechar e abrir sem internet, busca/código de barras, abrir/fechar caixa, venda em dinheiro/cartão/Pix/fiado, baixa/transferência, reconexão e confirmação de que cada comando foi aplicado uma única vez.
+2. Revisar comportamento de falha de IndexedDB/backup e erro de regra de negócio online; a validação automatizada atual não simula todo o runtime Electron nem um Neon real.
+3. Integrar/validar os restantes fluxos de Operações e anexos/documentos offline; alguns anexos continuam online-only.
+4. Compilar EXE com o workflow desktop usando as variáveis Production corretas. Ainda não foi gerado nem publicado novo instalador.
+5. Não apontar o EXE para o novo domínio Production, não alterar os domínios oficiais, não aplicar migrations e não mexer no Supabase até os testes acima e a configuração de Production estarem concluídos.
