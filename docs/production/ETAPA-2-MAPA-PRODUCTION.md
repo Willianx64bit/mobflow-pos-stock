@@ -245,3 +245,15 @@ A leitura dos SQLs em `api/admin.ts` indica que a conexão `MOBFLOW_DATA_DATABAS
 - schema `admin_internal`: USAGE e EXECUTE somente nas funções de exclusão auditável.
 
 As consultas de usuário/sessão/2FA pertencem a `MOBFLOW_AUTH_DATABASE_URL`, não devem ser herdadas pelo papel Admin data. Validar cada coluna/consulta e os grants de sequência na migration revisada. A policy RLS de `companies` deve autorizar explicitamente esse papel de backend sem conceder BYPASSRLS ou membership em `mobflow_api`.
+
+
+## 13. Inventário adicional da pasta de migrations PDV
+
+A leitura dos arquivos SQL atuais confirmou que a pasta não é uma sequência Production pronta:
+- As migrations base `0001`–`0005` misturam schema operacional, identidade, role API, Better Auth e sync. `0004_better_auth_core_schema.sql` deve ser tratado como schema do banco Auth separado quando `MOBFLOW_AUTH_DATABASE_URL` for usado.
+- `0006` e `0007` aparecem duplicados: há arquivos ativos de Realtime e arquivos DRAFT de fundação relacional/compatibilidade.
+- As migrations com timestamp também incluem nomes explicitamente Preview/Teste: `mobflow_api_test`, `mobflow_admin_auth_preview`, `mobflow_admin_data_preview`, `mobflow_signup_preview` e `mobflow_pdv_test_owner`.
+- Existem migrations de login, segurança, cobrança, cadastro público e exclusão de usuários que alteram funções SECURITY DEFINER e grants; não basta copiar somente as tabelas.
+- `20261110040000_reconcile_preview_billing_price.sql` é específica de reconciliação de preço Preview; não executar em Production.
+- A migration `202611260001_soft_delete_pdv_users_with_history.sql` altera funções de exclusão/listagem e owner; revisar o guard e o owner para a identidade Production.
+- A ordem de aplicação deve separar pelo menos três destinos: banco operacional PDV, banco Auth PDV e banco operacional compartilhado com Admin. Cada destino precisa de manifest próprio e checksum. Não executar todos os SQLs por ordem de nome/data.
