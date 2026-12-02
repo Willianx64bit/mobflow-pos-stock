@@ -142,6 +142,7 @@ async function completeManagerSetup(body: Record<string, unknown>) {
   if (password.length < 8 || password.length > 128) return errorResponse("A senha precisa ter pelo menos 8 caracteres.");
 
   const client = await getSignupPool().connect();
+  const authClient = await getMobFlowAuthPool().connect();
   try {
     await client.query("BEGIN");
     const companyResult = await client.query<{ account_id: string; company_name: string; manager_setup_completed_at: string | null }>(
@@ -156,27 +157,33 @@ async function completeManagerSetup(body: Record<string, unknown>) {
     }
     await client.query("SELECT set_config('app.account_id', $1, true)", [company.account_id]);
     const duplicate = await client.query(
-      "SELECT id FROM public.profiles WHERE username=$1 AND id<>$2 LIMIT 1",
-      [username, company.account_id],
+      "SELECT id FROM public.profiles WHERE username=$1 AND cnpj=$2 AND id<>$3 LIMIT 1",
+      [username, cnpj, company.account_id],
     );
     if (duplicate.rows.length) {
       await client.query("ROLLBACK");
       return errorResponse("Esse nome de usuário já está em uso.", 409);
     }
-    const updatedUser = await client.query(
+    await authClient.query("BEGIN");
+    const updatedUser = await authClient.query(
       `UPDATE public."user" SET email=$2,name=$3,"emailVerified"=true,"updatedAt"=now() WHERE id=$1`,
-      [company.account_id, authEmail(username), username],
+      [company.account_id, authEmail(username, company.account_id), username],
     );
     if (!updatedUser.rowCount) {
       await client.query("ROLLBACK");
       return errorResponse("Não foi possível localizar a conta do primeiro acesso.", 404);
     }
-    await client.query(
+    const updatedCredential = await authClient.query(
       `UPDATE public."account" SET password=$2,"updatedAt"=now()
        WHERE "userId"=$1 AND "providerId"='credential' AND "accountId"=$1`,
       [company.account_id, await bcrypt.hash(password, 12)],
     );
-    await client.query('DELETE FROM public."session" WHERE "userId"=$1', [company.account_id]);
+    if (!updatedCredential.rowCount) {
+      await authClient.query("ROLLBACK");
+      await client.query("ROLLBACK");
+      return errorResponse("Não foi possível localizar a credencial do primeiro acesso.", 404);
+    }
+    await authClient.query(`DELETE FROM public."session" WHERE "userId"=$1`, [company.account_id]);
     await client.query(
       `UPDATE public.profiles SET username=$2,display_name=$3,permissions=$4::jsonb
        WHERE id=$1`,
@@ -187,13 +194,16 @@ async function completeManagerSetup(body: Record<string, unknown>) {
        WHERE account_id=$1 AND manager_setup_token=$3`,
       [company.account_id, username, setupToken],
     );
+    await authClient.query("COMMIT");
     await client.query("COMMIT");
     return Response.json({ ok: true, message: "Acesso do gerente configurado. O pagamento ainda depende da aprovação manual." });
   } catch (error) {
+    await authClient.query("ROLLBACK").catch(() => undefined);
     await client.query("ROLLBACK").catch(() => undefined);
     console.error("[MobFlow manager setup]", error instanceof Error ? error.message : "unknown error");
     return errorResponse("Não foi possível concluir o primeiro acesso.", 500);
   } finally {
+    authClient.release();
     client.release();
   }
 }
