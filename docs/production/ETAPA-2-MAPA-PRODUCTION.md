@@ -199,3 +199,11 @@ As flags relacionais/incrementais devem permanecer desativadas até schema, back
 - O projeto `mobflow-pdv-auth-prod` tem branch `production` em estado `ready`, mas o banco `mobflow_pdv_auth` está com schema `public` vazio.
 - O único papel observado é `mobflow_auth`; não há tabelas Better Auth nem papel runtime separado.
 - Portanto, `MOBFLOW_AUTH_DATABASE_URL` ainda não tem um destino operacional pronto. A migration Better Auth precisa ser revisada/adaptada e ensaiada em branch temporária antes de qualquer aplicação nessa Production.
+
+
+### Nota técnica — schema Better Auth do PDV
+
+- `neon/migrations/0004_better_auth_core_schema.sql` cria apenas `user`, `session`, `account` e `verification`, revogando acesso de PUBLIC e sem conceder grants a papel de aplicação.
+- A API Better Auth conecta por `MOBFLOW_AUTH_DATABASE_URL` (com fallback para `NEON_DATABASE_URL`). Para separar autenticação, o banco `mobflow_pdv_auth` precisa receber esse schema e um papel runtime dedicado com CRUD somente nas tabelas necessárias; o papel owner `mobflow_auth` não deve ser usado pelo runtime.
+- A migration `0003_runtime_role_and_auth_subject_policy.sql` é do banco operacional: ela depende de `profiles`, `auth_identity_links` e `app_state`. Não aplicá-la no banco Auth separado.
+- O banco operacional Production também precisará do papel `mobflow_api` e do papel separado de signup, com grants avaliados por domínio. O banco operacional Production atualmente só tem `mobflow_owner`.
