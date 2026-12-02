@@ -81,3 +81,63 @@ export async function restoreMobFlowCredentialPassword(userId: string, passwordH
     if (!result.rowCount) throw new Error("Não foi possível restaurar a credencial Better Auth.");
   });
 }
+
+export type PreviousMobFlowCredentialUser = { name: string; email: string; passwordHash: string };
+
+/** Complete the first manager setup in the dedicated Auth database. */
+export async function updateMobFlowCredentialUserDetails(
+  userId: string,
+  details: { name: string; email: string; passwordHash: string },
+): Promise<PreviousMobFlowCredentialUser> {
+  return withAuthTransaction(async (client) => {
+    const previous = await client.query<{ name: string; email: string; password: string }>(
+      `SELECT u.name,u.email,a.password
+       FROM public."user" u
+       JOIN public."account" a ON a."userId"=u.id
+       WHERE u.id=$1 AND a."providerId"='credential' AND a."accountId"=$1
+       LIMIT 1`,
+      [userId],
+    );
+    const old = previous.rows[0];
+    if (!old) throw new Error("Não foi possível localizar a credencial do primeiro acesso.");
+    const now = new Date();
+    const updatedUser = await client.query(
+      `UPDATE public."user"
+       SET email=$2,name=$3,"emailVerified"=true,"updatedAt"=$4
+       WHERE id=$1`,
+      [userId, details.email, details.name, now],
+    );
+    if (!updatedUser.rowCount) throw new Error("Não foi possível atualizar o usuário Better Auth.");
+    const updatedAccount = await client.query(
+      `UPDATE public."account"
+       SET password=$2,"updatedAt"=$3
+       WHERE "userId"=$1 AND "providerId"='credential' AND "accountId"=$1`,
+      [userId, details.passwordHash, now],
+    );
+    if (!updatedAccount.rowCount) throw new Error("Não foi possível atualizar a senha Better Auth.");
+    await client.query('DELETE FROM public."session" WHERE "userId"=$1', [userId]);
+    return { name: old.name, email: old.email, passwordHash: old.password };
+  });
+}
+
+/** Compensate a failed operational-database commit after first-manager setup. */
+export async function restoreMobFlowCredentialUserDetails(
+  userId: string,
+  previous: PreviousMobFlowCredentialUser,
+): Promise<void> {
+  await withAuthTransaction(async (client) => {
+    await client.query(
+      `UPDATE public."user"
+       SET email=$2,name=$3,"emailVerified"=true,"updatedAt"=now()
+       WHERE id=$1`,
+      [userId, previous.email, previous.name],
+    );
+    const restored = await client.query(
+      `UPDATE public."account"
+       SET password=$2,"updatedAt"=now()
+       WHERE "userId"=$1 AND "providerId"='credential' AND "accountId"=$1`,
+      [userId, previous.passwordHash],
+    );
+    if (!restored.rowCount) throw new Error("Não foi possível restaurar a credencial Better Auth.");
+  });
+}
