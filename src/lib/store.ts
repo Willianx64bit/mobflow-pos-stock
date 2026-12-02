@@ -1217,6 +1217,41 @@ function startRealtime(accountId: string) {
 }
 
 
+export async function resumeOnlineSync() {
+  return probeDesktopCloudConnectivity();
+}
+
+/** Connectivity is determined by the authenticated Neon session, not navigator.onLine. */
+export async function probeDesktopCloudConnectivity(): Promise<boolean> {
+  if (!isDesktopRuntime()) return false;
+  const wasOffline = sessionStorage.getItem("mobflow-desktop-offline") === "1" || !cloudReady;
+  try {
+    const context = await callMobFlowApi("/api/mobflow/session-context", { cache: "no-store" });
+    if (!context.response.ok || context.body.ok !== true || typeof context.body.accountId !== "string") {
+      throw new Error(String(context.body.error ?? "A sessão online da empresa não foi confirmada."));
+    }
+    const accountId = context.body.accountId;
+    await restoreOutboxBackup(accountId);
+    if (!cloudReady || cloudAccountId !== accountId) await hydrateStore();
+    if (!cloudReady || cloudAccountId !== accountId) {
+      throw new Error("A sessão foi validada, mas os dados da empresa ainda não foram carregados.");
+    }
+    sessionStorage.removeItem("mobflow-desktop-offline");
+    window.dispatchEvent(new Event("mobflow-offline-state-changed"));
+    if (wasOffline) {
+      void syncNow({ retryFailed: true }).catch((error) =>
+        console.warn("[MobFlow Desktop] Fila local aguardando sincronização:", error)
+      );
+    }
+    return true;
+  } catch (error) {
+    sessionStorage.setItem("mobflow-desktop-offline", "1");
+    window.dispatchEvent(new Event("mobflow-offline-state-changed"));
+    console.warn("[MobFlow Desktop] Verificação de conexão com Neon falhou:", error);
+    return false;
+  }
+}
+
 export async function hydrateStore(preserveCurrentState = false) {
   if (hydrating) return hydrating;
   hydrating = (async () => {
