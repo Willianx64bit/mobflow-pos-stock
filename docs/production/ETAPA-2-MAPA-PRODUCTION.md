@@ -225,3 +225,10 @@ A leitura das permissões da branch histórica revelou que o papel de ensaio `mo
 - As migrations Admin `0001`, `0002` e `0004` também fixam o owner `mobflow_pdv_test_owner` e o nome Preview. Devem ser parametrizadas/adaptadas para o owner e runtime Production, sem usar o papel Preview como herança.
 
 Desenho recomendado para revisão (não aplicado): criar um papel Admin data runtime independente, sem membership em `mobflow_api` ou `mobflow_admin_data_preview`, sem BYPASSRLS, com grants somente em empresas/cobrança/auditoria e EXECUTE nas funções de exclusão após atualizar o guard. O runtime de autenticação continua no banco Admin Auth separado.
+
+
+### Preservação do segredo Admin Auth
+
+- O código Admin usa `BETTER_AUTH_SECRET` não só para a sessão Better Auth: também o usa como chave HMAC na validação dos códigos de recuperação 2FA.
+- O Auth Production atual tem 1 usuário e 1 registro two-factor. Trocar o segredo sem plano pode invalidar sessões e quebrar a validação de códigos de recuperação existentes.
+- O novo projeto Vercel Admin está sem variáveis. Antes de ligar o novo projeto ao mesmo banco Auth, decidir de forma segura se o segredo Production atual será preservado ou se haverá rotação com reconfiguração/recuperação 2FA do administrador. Não gerar um segredo novo às cegas nem expor o valor em logs/documentos.
