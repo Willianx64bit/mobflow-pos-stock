@@ -45,3 +45,14 @@ Não copiar arquivos grandes do desktop por cima da migration sem revisão. Não
 - Atualizados testes unitários de `src/test/sync-outbox.test.ts` para o endpoint de recebíveis, ordenação, confirmação explícita, diagnóstico de falha e parâmetro de modo.
 - A API Neon de recebíveis já existe na branch de integração, mas o `store.ts` ainda não está conectado ao novo domínio. O uso offline de recebimentos/fiado continua pendente.
 - Validação: commits registrados na branch. A execução dos testes ainda não foi confirmada nesta etapa; não declarar build/teste aprovado até rodar CI.
+
+
+## Auditoria do fluxo transacional em `store.ts` (2026-12-02)
+- A branch Neon atual tem uma função `enqueueDomainCommand` menor, limitada a `sales | cash | stock`. Ela não detecta runtime Electron, não valida sessão por tentativa transacional no caminho offline e não tem fallback desktop por erro de transporte.
+- A branch desktop implementa um fluxo mais seguro para o EXE: gera uma chave idempotente estável; valida `/api/mobflow/session-context` e o `accountId` da empresa; tenta primeiro o endpoint transacional Neon; só grava na outbox se ocorrer falha de transporte; erros HTTP de autenticação/regra de negócio são devolvidos ao operador, sem mascarar como offline.
+- No sucesso online, o desktop dispara pull incremental pelo cursor, em vez de baixar o snapshot completo após cada venda/caixa/estoque. Para recebíveis, também marca como sincronizado o pagamento local correspondente à chave idempotente.
+- O caminho desktop usa `isDesktopRuntime()`, `isDesktopTransportUnavailable()`, `flushSyncOutbox()`, estado `mobflow-desktop-offline` e backup local da outbox. Essas dependências e o ciclo de retomada precisam ser integrados juntos; copiar somente o bloco de checkout deixaria o sistema inconsistente.
+- A branch desktop também tem dependências adicionais de catálogo offline (`product-catalog`, `product-search`), cache por empresa e inicialização/hidratação próprias. Não transplantar o arquivo `store.ts` completo.
+- Na branch de integração, os únicos pontos de chamada atuais de `enqueueDomainCommand` são caixa, venda e estoque; não há ainda chamada de recebíveis/fiado conectada à outbox. A ampliação do tipo isoladamente não faria o fiado offline funcionar.
+- Decisão técnica: não fazer um port parcial do bloco desktop ainda. Próxima etapa é mapear o ciclo completo de sessão, bootstrap/cache por empresa, flush/retry da outbox e confirmação do checkout, depois portar em commits pequenos com testes. Prioridade: impedir que o carrinho seja limpo ou a venda seja apresentada como concluída antes da confirmação online ou da persistência local durável.
+- Validação: inspeção estática de ambas as versões do arquivo. Nenhum teste/build foi executado e nenhum comportamento foi declarado aprovado.
