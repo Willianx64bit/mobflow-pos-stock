@@ -1827,6 +1827,7 @@ export const actions = {
     if ((state.cashSessions ?? []).some((session) => session.status === "open" && isCashSessionForOperator(session, operator))) return false;
     const session: CashSession = { id: crypto.randomUUID(), openedAt: new Date().toISOString(), openedBy: operator, operatorUsername: operator, openingAmount: Math.round(openingAmount * 100) / 100, status: "open", note: note.trim() || undefined };
     const queued = enqueueDomainCommand("cash", { action: "open", sessionId: session.id, openingAmount: session.openingAmount, note: session.note ?? "", idempotencyKey: crypto.randomUUID() });
+    if (isDesktopOffline() && !queued) return false;
     set({ cashSessions: [session, ...(state.cashSessions ?? [])] }, { persist: !queued });
     return session.id;
   },
@@ -1836,6 +1837,7 @@ export const actions = {
     if (!session || !Number.isFinite(amount) || amount <= 0 || !reason.trim()) return false;
     const movement: CashMovement = { id: crypto.randomUUID(), sessionId: session.id, type, amount: Math.round(amount * 100) / 100, reason: reason.trim(), operator, date: new Date().toISOString() };
     const queued = enqueueDomainCommand("cash", { action: "movement", sessionId: session.id, amount: movement.amount, movementType: type === "reforco" ? "addition" : "withdrawal", reason: movement.reason, idempotencyKey: movement.id });
+    if (isDesktopOffline() && !queued) return false;
     set({ cashMovements: [movement, ...(state.cashMovements ?? [])] }, { persist: !queued });
     return movement.id;
   },
@@ -1851,6 +1853,7 @@ export const actions = {
     const expectedCash = Math.round((session.openingAmount + cashSales - withdrawals + additions) * 100) / 100;
     const counted = Math.round(countedCash * 100) / 100;
     const queued = enqueueDomainCommand("cash", { action: "close", sessionId: session.id, countedAmount: counted, note: note.trim(), idempotencyKey: crypto.randomUUID() });
+    if (isDesktopOffline() && !queued) return false;
     set({ cashSessions: (state.cashSessions ?? []).map((item) => item.id === session.id ? { ...item, status: "closed", closedAt: new Date().toISOString(), closedBy: operator, countedCash: counted, expectedCash, difference: Math.round((counted - expectedCash) * 100) / 100, note: [item.note, note.trim()].filter(Boolean).join(" · ") || undefined } : item) }, { persist: !queued });
     return { expectedCash, countedCash: counted, difference: Math.round((counted - expectedCash) * 100) / 100 };
   },
@@ -2198,7 +2201,8 @@ export const actions = {
       operationId: id, operationType: "adjustment", reason,
       items: items.map((item) => ({ productId: item.productId, mode: item.mode === "definir" ? "set" : "add", quantity: item.quantity })),
     }, { requireOnline: input.requireOnline });
-    if (!queued || incrementalSyncEnabled()) {
+    if (isDesktopRuntime() && !queued) return false;
+    if (!queued || incrementalSyncEnabled() || isDesktopRuntime()) {
       set({ products: updatedProducts, stockAdjustments: [adjustment, ...(state.stockAdjustments ?? [])], stockMovements: [...stockMovements, ...(state.stockMovements ?? [])] }, { persist: !queued });
     }
     // With incremental sync disabled, enqueueDomainCommand commits through Neon and
