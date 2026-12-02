@@ -146,3 +146,20 @@ A contagem anterior de 33 commits à frente era uma fotografia histórica. Na co
 - A branch de integração não tinha variáveis Vercel Preview específicas na última consulta; build READY não comprova login, Neon ou sincronização real.
 
 O mapa consolidado de Vercel, Neon, Admin, PDV, R2, Resend, Supabase, migrations e variáveis está em [ETAPA-2-MAPA-PRODUCTION.md](./ETAPA-2-MAPA-PRODUCTION.md). Ele registra os bloqueios e a regra de não aplicar migrations nem trocar domínios sem aprovação.
+
+
+## Continuação da integração — autorização offline do Fiado (02/12/2026)
+
+Portada seletivamente da branch desktop para `integration/neon-desktop-production`:
+- `src/lib/offline-fiado-auth.ts`: valida sessão PDV cacheada, mesma empresa/operador, permissão Fiado e validade máxima de 7 dias.
+- `src/lib/fiado-password.ts`: valida online normalmente; em offline/erro de transporte, exige sessão local válida e revalida a senha com o cofre criptografado do Electron.
+- `src/routes/fiado.tsx`: passa a usar o helper comum, sem duplicar o login HTTP.
+- `src/test/offline-fiado-auth.test.ts`: cobre empresa/operador/role/permissão, validade de 7 dias e timestamp futuro.
+
+A infraestrutura IPC/preload e o cofre `safeStorage` já estavam presentes e idênticos nas duas branches; não foi necessário substituir arquivos do Electron.
+
+Validação do commit `26087df`:
+- GitHub Actions `Integration validation #121`: testes automatizados concluídos com sucesso e build de produção concluído com sucesso.
+- Vercel Preview correspondente: deployment READY.
+- PR #41 continua aberto/draft/sem merge; Production não foi publicada.
+- O EXE ainda não foi recompilado com esta alteração; a validação de runtime Windows offline fica para a etapa de build dedicado após o conjunto de integrações.
