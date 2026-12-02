@@ -512,3 +512,12 @@ O relatório `docs/migration/96-real-backfill-and-automatic-event-contract.md` a
 Na mesma branch, `mobflow_pdv_clean_start` contém 1 empresa, 5 perfis, 6 allowlist, 1 snapshot, 71.804 produtos, 130 vendas, 158 itens, 144 pagamentos, 10 sessões de caixa, 4 movimentos de caixa, 96.175 movimentos de estoque, 2 promoções e 14 recebimentos de Fiado; o marcador de backfill está vazio.
 
 Essa diferença impede considerar o backfill histórico comprovado no estado atual. A causa ainda não foi determinada (banco esvaziado/recriado, branch/execução diferente ou documentação antiga). Não executar backfill novamente sobre nenhum banco existente. Próximo passo: localizar artefato/log original e reconciliar com backup/export autorizado da origem, preservando IDs e tenants.
+
+
+## 19. Classificação confirmada da empresa `clean_start` como massa de teste — 02/12/2026
+
+O usuário confirmou que a empresa presente em `mobflow_pdv_clean_start` é a empresa que ele utilizava para testes. Os 71.804 produtos e os demais registros dessa empresa podem ser aproveitados como massa de teste para validar a transferência e os fluxos do MobFlow.
+
+**Destino definido:** manter essa empresa em ambiente/base de teste separado, fora da nova Production, inclusive depois que a nova Production estiver pronta. Não promovê-la, não misturá-la com a empresa antiga de Production e não descartar seus dados. Usar isolamento por tenant e preservar IDs durante os ensaios.
+
+A confirmação do usuário autoriza o uso funcional desses dados para testes; ela não comprova que `mobflow_pdv_real_backfill` foi carregado corretamente e não substitui a reconciliação separada da empresa antiga de Production. Nenhuma escrita foi feita nos bancos nesta atualização.
