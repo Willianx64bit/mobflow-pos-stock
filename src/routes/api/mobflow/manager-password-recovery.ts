@@ -1,6 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
+import bcrypt from "bcryptjs";
 import { createHash, randomBytes } from "node:crypto";
 import { getNeonPool } from "@/lib/server/neon";
+import { getMobFlowAuthPool } from "@/lib/server/better-auth";
 import { enforcePublicRateLimit } from "@/lib/server/auth-security";
 
 const sha256 = (value: string) => createHash("sha256").update(value, "utf8").digest("hex");
@@ -20,17 +22,18 @@ async function requestRecovery(body: Record<string, unknown>) {
   }
 
   const client = await getNeonPool().connect();
+  let transactionOpen = false;
   try {
+    await client.query("BEGIN");
+    transactionOpen = true;
+    await client.query("SET LOCAL ROLE mobflow_api");
     const match = await client.query<{ account_id: string }>(
-      `SELECT p.account_id::text
-       FROM public.profiles p
-       JOIN public.companies c ON c.account_id=p.account_id
-       WHERE p.cnpj=$1 AND p.role='manager' AND p.active=true AND lower(trim(c.email))=$2
-       ORDER BY p.created_at DESC LIMIT 1`,
+      "SELECT public.mobflow_find_manager_recovery_account($1,$2)::text AS account_id",
       [cnpj, email],
     );
     const accountId = match.rows[0]?.account_id;
-    if (!accountId) return genericResponse();
+    if (!accountId) { await client.query("ROLLBACK"); transactionOpen = false; return genericResponse(); }
+    await client.query("SELECT set_config('app.account_id',$1,true)", [accountId]);
 
     const rate = await client.query<{ total: number }>(
       `SELECT count(*)::int AS total
@@ -38,7 +41,7 @@ async function requestRecovery(body: Record<string, unknown>) {
        WHERE account_id=$1 AND created_at >= now() - interval '1 hour'`,
       [accountId],
     );
-    if ((rate.rows[0]?.total ?? 0) >= 3) return genericResponse();
+    if ((rate.rows[0]?.total ?? 0) >= 3) { await client.query("COMMIT"); transactionOpen = false; return genericResponse(); }
 
     const token = randomBytes(32).toString("hex");
     const tokenHash = sha256(token);
@@ -47,6 +50,8 @@ async function requestRecovery(body: Record<string, unknown>) {
        VALUES ($1,$2,now() + interval '30 minutes')`,
       [accountId, tokenHash],
     );
+    await client.query("COMMIT");
+    transactionOpen = false;
 
     const baseUrl = (process.env["MOBFLOW_APP_URL"] || "https://mobflow-pos-stock.vercel.app").replace(/\/+$/, "");
     const resetUrl = baseUrl + "/recuperar-senha?token=" + encodeURIComponent(token);
@@ -87,14 +92,20 @@ async function requestRecovery(body: Record<string, unknown>) {
         throw new Error("Resend API request failed with status " + response.status);
       }
     } catch (error) {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL ROLE mobflow_api");
       await client.query(
         "UPDATE public.manager_password_recovery_tokens SET used_at=now() WHERE token_hash=$1 AND used_at IS NULL",
         [tokenHash],
       );
+      await client.query("COMMIT");
       console.error("[MobFlow recovery email]", error instanceof Error ? error.message : "Resend API error");
       return Response.json({ ok: false, error: "Não foi possível enviar o e-mail. Verifique a configuração do serviço de e-mail." }, { status: 502 });
     }
     return genericResponse();
+  } catch (error) {
+    if (transactionOpen) await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
   } finally {
     client.release();
   }
