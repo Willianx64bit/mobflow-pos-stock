@@ -141,3 +141,17 @@ export async function restoreMobFlowCredentialUserDetails(
     if (!restored.rowCount) throw new Error("Não foi possível restaurar a credencial Better Auth.");
   });
 }
+
+export async function getMobFlowCredential(userId: string): Promise<{ email: string; passwordHash: string } | null> {
+  const result = await getMobFlowAuthPool().query<{ email: string; password: string | null }>(
+    `SELECT u.email,a.password
+     FROM public."user" u
+     JOIN public."account" a ON a."userId"=u.id
+     WHERE u.id=$1 AND a."providerId"='credential' AND a."accountId"=$1
+     LIMIT 1`,
+    [userId],
+  );
+  const row = result.rows[0];
+  if (!row || !row.password) return null;
+  return { email: row.email, passwordHash: row.password };
+}
