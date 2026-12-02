@@ -976,6 +976,9 @@ function pullReceivingConferenceEvents(accountId: string) {
 
 function startRealtime(accountId: string) {
   if (typeof window === "undefined") return;
+  // Realtime is optional until the Production branch has its own Neon endpoint and secret.
+  // Cursor-based incremental catch-up continues on focus/online without a retry loop.
+  if (!import.meta.env["VITE_NEON_REALTIME_URL"]) return;
   if (realtimeOwnerId !== accountId) {
     stopRealtimeSubscription?.();
     stopRealtimeSubscription = null;
