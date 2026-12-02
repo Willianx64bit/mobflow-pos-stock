@@ -70,3 +70,24 @@ Atualizado em 02/12/2026. Inventário estático da branch `integration/neon-desk
 ## Integridade da fonte
 
 Os identificadores de blob GitHub são usados no inventário técnico como referências de versão, não como SHA-256. Checksums SHA-256 locais ainda precisam ser calculados antes do primeiro ensaio de execução.
+
+
+## Auditoria adicional de roles — branch de ensaio `mobflow-historical-rehearsal-20261109`
+
+Leitura somente; nenhum grant ou dado foi alterado.
+
+- `mobflow_admin_data_prod` é membro de `mobflow_admin_data_preview`. Portanto herda privilégios do papel Preview; **não é seguro reutilizá-lo como role Admin Production**.
+- `mobflow_pdv_prod` é membro de `mobflow_api`. A herança inclui os grants do runtime PDV no ensaio; revisar se esse é o desenho intencional antes de replicar em Production.
+- `mobflow_pdv_test_owner` tem memberships com `ADMIN OPTION` para vários papéis, incluindo Admin Preview, PDV API, signup Preview e PDV Prod. Esse owner de ensaio não pode ser copiado para Production.
+- As 15 funções SECURITY DEFINER listadas no catálogo são de propriedade de `mobflow_pdv_test_owner`, incluindo criação/remoção/listagem de usuários PDV, login, credenciais e segurança da Gerência.
+- Os privilégios diretos de `mobflow_admin_data_preview` incluem operações DELETE/INSERT/UPDATE em tabelas de autenticação Better Auth (`user`, `account`, `session`, `verification`) além de dados operacionais. Isso viola a separação pretendida após mover Better Auth para DB próprio.
+- O papel `mobflow_api` tem grants de escrita em várias tabelas operacionais, incluindo caixa, vendas, estoque, fiado e catálogo. A política RLS precisa ser validada por tabela e por função; grants amplos não substituem isolamento por tenant.
+- O catálogo mostrou duas assinaturas de `mobflow_find_login_profile` (com e sem CNPJ); verificar qual rota usa cada uma e revogar a antiga se estiver obsoleta.
+
+### Consequências para Production
+
+1. Criar novo `mobflow_admin_data_prod` sem membership no papel Preview e com grants apenas sobre as tabelas e operações realmente usadas pelo Admin.
+2. Criar papel PDV runtime de login próprio, sem herdar owner nem permissões de Admin; revisar o atual encadeamento `mobflow_pdv_prod -> mobflow_api`.
+3. Separar autenticação: nenhum papel de Admin operacional recebe grants sobre as quatro tabelas Better Auth no banco PDV operacional.
+4. Recriar SECURITY DEFINER com owner dedicado, não-login, sem privilégios excessivos, e validar `search_path`, tenant e EXECUTE.
+5. Não replicar memberships com `ADMIN OPTION` em runtime.
