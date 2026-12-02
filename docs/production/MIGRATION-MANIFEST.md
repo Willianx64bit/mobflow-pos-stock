@@ -121,3 +121,14 @@ Durante revisão linha a linha de `202612020001_auth_database_split_user_lifecyc
 **Correção realizada na branch de integração:** a verificação de perfil agora usa `(account_id, username)`; a allowlist usa `(username, cnpj)` tanto na leitura quanto na reativação. Foi acrescentado teste estático de regressão em `src/test/mobflow-users-api.test.ts`. Commit da correção SQL: `99d2a3e`; teste: `e370a33`.
 
 A correção ainda aguarda CI. Não foi aplicada em qualquer banco. O ensaio deve confirmar que o par de chaves composto está presente no destino e que duas empresas conseguem criar o mesmo username sem colisão, enquanto a duplicidade dentro da mesma empresa continua bloqueada.
+
+
+### Verificação do contrato de username por empresa — 02/12/2026
+Consulta somente leitura ao catálogo da branch de ensaio `mobflow-historical-rehearsal-20261109` confirmou:
+- `profiles` possui UNIQUE composto `(account_id, username)`.
+- `account_allowlist` possui PRIMARY KEY composto `(username, cnpj)`.
+- A migration `202612020001_auth_database_split_user_lifecycle.sql` foi alinhada a essas chaves: busca de duplicidade em `profiles` por empresa; busca/reativação em allowlist por username + CNPJ.
+- A variável local obsoleta `allowed_company` foi removida e o teste estático foi reforçado para exigir exatamente duas cláusulas de allowlist com chave composta e rejeitar consulta global por username.
+- Commits da rodada: `0b4c104` (teste) e `7076bb2` (SQL).
+- O CI do commit mais recente ainda não foi retornado pelo endpoint de runs; portanto, a correção está registrada, mas não é declarada aprovada.
+- A verificação do catálogo foi somente leitura; nenhum dado ou esquema foi alterado.
