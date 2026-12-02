@@ -403,3 +403,15 @@ O comentário da variável Vercel não revela qual papel está no URL. O valor n
 ### Resend
 
 A conta conectada continua sem nenhum domínio cadastrado. Não há como habilitar envio de recuperação com remetente próprio até registrar/verificar um domínio e atualizar o remetente no código/configuração.
+
+
+### Mapeamento confirmado do Admin API por conexão
+
+A leitura do código Admin da branch `production` confirmou a separação real:
+- `MOBFLOW_AUTH_DATABASE_URL`: Better Auth e eventos de backup codes (`mobflow_admin_backup_code_events`).
+- `MOBFLOW_DATA_DATABASE_URL`: empresas, eventos de pagamento, configurações de billing, auditoria de login, auditoria de segurança Admin e funções `admin_internal.*` de exclusão auditável/R2.
+- O endpoint `api/admin.ts` não usa um único pool para tudo: mantém pools separados para Auth e Data.
+
+Portanto, o destino `MOBFLOW_DATA_DATABASE_URL` precisa ter schema operacional, tabelas de billing/auditoria e funções `admin_internal` compatíveis. O banco PDV Production está vazio; as roles `mobflow_admin_data_prod`/PDV/signup existem, mas nenhuma tem grants de tabela e não há role `mobflow_api` criada ali. O papel Admin não é ainda utilizável, mesmo que o URL esteja preenchido.
+
+No Auth Production, o runtime Better Auth usa `mobflow_admin_auth_runtime`; atualmente esse papel tem CRUD em tabelas centrais Better Auth e rate-limit, mas também permissões excessivas de UPDATE/DELETE em eventos de autenticação/login. O papel `mobflow_admin_auth_cutover` é ainda mais amplo. O URL efetivo da Vercel não foi revelado, então confirmar qual login role foi usado antes de qualquer teste.
