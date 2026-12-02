@@ -110,10 +110,10 @@ describe("verifyDesktopOfflinePreparation", () => {
     await expect(verify()).rejects.toThrow("preparação local recente");
 
     saveSnapshot(validSnapshot(), accountId, new Date(now.getTime() - 8 * 24 * 60 * 60 * 1000).toISOString());
-    await expect(verify()).rejects.toThrow("preparação local recente");
+    await expect(verify()).rejects.toThrow("mais de 7 dias");
 
     saveSnapshot(validSnapshot(), accountId, new Date(now.getTime() + 120_000).toISOString());
-    await expect(verify()).rejects.toThrow("preparação local recente");
+    await expect(verify()).rejects.toThrow("no futuro");
   });
 
   it("restores only the authorized tenant snapshot for an offline PDV session", async () => {
@@ -155,7 +155,7 @@ describe("verifyDesktopOfflinePreparation", () => {
   it("rejects malformed local JSON and non-desktop execution", async () => {
     localStorage.setItem("mobflow:owner", accountId);
     localStorage.setItem(`mobflow:v1:${accountId}`, "{broken");
-    await expect(verify()).rejects.toThrow("arquivo local");
+    await expect(verify()).rejects.toThrow("cópia local da empresa está inválida");
 
     Object.defineProperty(window, "mobflowDesktop", { configurable: true, value: undefined });
     await expect(verify()).rejects.toThrow("empresa autorizada");
