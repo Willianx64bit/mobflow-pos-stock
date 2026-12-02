@@ -141,3 +141,54 @@ Consulta adicional em `mobflow_pdv_clean_start` (branch histórica, sem escrita)
 - nenhuma tabela de controle de migrations identificada por nomes contendo migration/schema_version/drizzle/prisma.
 
 Os números atuais de índices e constraints (104/434) são maiores que os números do relatório anterior (101/415). Usar esta consulta como fotografia mais recente, mas não inferir histórico de aplicação: sem ledger de migrations, é necessário reconciliar o DDL real com cada arquivo e checksum antes de criar a sequência Production.
+
+
+## 11. Matriz de variáveis exigidas pelo código
+
+Os projetos Vercel novos estavam sem variáveis na última auditoria. Abaixo estão os nomes e destinos lógicos; nenhum valor secreto foi copiado ou configurado.
+
+### Admin Production
+
+| Variável | Destino/finalidade |
+|---|---|
+| `MOBFLOW_AUTH_DATABASE_URL` | Neon Admin Auth Production, usando papel runtime de privilégio mínimo |
+| `BETTER_AUTH_SECRET` | Segredo exclusivo do Admin |
+| `BETTER_AUTH_URL` | URL temporária do novo Admin Production |
+| `BETTER_AUTH_TRUSTED_ORIGINS` | Lista exata de origens Production autorizadas |
+| `MOBFLOW_ADMIN_EMAIL` | Allowlist do administrador autorizado |
+| `MOBFLOW_DATA_DATABASE_URL` | Banco operacional PDV Production, por papel Admin restrito |
+| `CLOUDFLARE_R2_ACCOUNT_ID` | Conta Cloudflare |
+| `CLOUDFLARE_R2_BUCKET_NAME` | `mobflow-admin-files-prod` |
+| `CLOUDFLARE_R2_ACCESS_KEY_ID` / `CLOUDFLARE_R2_SECRET_ACCESS_KEY` | Credencial bucket-scoped para operações normais de arquivo |
+| `CLOUDFLARE_R2_DELETE_ACCESS_KEY_ID` / `CLOUDFLARE_R2_DELETE_SECRET_ACCESS_KEY` | Credencial separada e restrita para limpeza de arquivos na exclusão de empresa |
+
+O código Admin usa `MOBFLOW_DATA_DATABASE_URL` para operações empresariais e `MOBFLOW_AUTH_DATABASE_URL` para autenticação. A API de exclusão depende das credenciais R2 separadas de remoção. Não configurar `MOBFLOW_DATA_DATABASE_URL` com role owner.
+
+### PDV Production
+
+| Variável | Destino/finalidade |
+|---|---|
+| `NEON_DATABASE_URL` | Banco operacional `mobflow_pdv_prod`, papel runtime PDV |
+| `MOBFLOW_AUTH_DATABASE_URL` | Neon Auth Production do PDV, banco `mobflow_pdv_auth` |
+| `MOBFLOW_SIGNUP_DATABASE_URL` | Conexão separada e restrita para cadastro público |
+| `BETTER_AUTH_SECRET` | Segredo exclusivo do PDV |
+| `BETTER_AUTH_URL` | URL temporária do novo PDV Production |
+| `BETTER_AUTH_TRUSTED_ORIGINS` | Origens Production exatas |
+| `MOBFLOW_AUTH_PROVIDER` / `VITE_MOBFLOW_AUTH_PROVIDER` | Ativação do Better Auth no servidor e cliente |
+| `NEON_REALTIME_SECRET` / `VITE_NEON_REALTIME_URL` | Realtime vinculado exclusivamente ao banco Production e às origens Production |
+| `RESEND_API_KEY` / `MOBFLOW_APP_URL` | Recuperação de senha adicional da Gerência |
+| `TURNSTILE_SECRET` / `TURNSTILE_HOSTNAMES` / `VITE_TURNSTILE_SITE_KEY` | Proteção Turnstile no servidor e cliente |
+| `CLOUDFLARE_R2_ACCOUNT_ID`, `CLOUDFLARE_R2_BUCKET_NAME`, `CLOUDFLARE_R2_ACCESS_KEY_ID`, `CLOUDFLARE_R2_SECRET_ACCESS_KEY` | Upload de comprovantes do cadastro no bucket PDV Production |
+| `MOBFLOW_RELATIONAL_BOOTSTRAP_ENABLED` | Controle do bootstrap relacional no servidor |
+| `VITE_MOBFLOW_CATALOG_READ_PROVIDER` | Seleção da leitura do catálogo no cliente |
+| `VITE_MOBFLOW_INCREMENTAL_BOOTSTRAP_READY` / `VITE_MOBFLOW_INCREMENTAL_SYNC` | Liberação do bootstrap/sync incremental no cliente |
+
+As flags relacionais/incrementais devem permanecer desativadas até schema, backfill e testes de isolamento serem aprovados. Realtime também não deve apontar para a branch histórica.
+
+### Configurações não transferíveis
+
+- Não copiar `NEON_DATABASE_URL`, `NEON_REALTIME_SECRET`, `VITE_NEON_REALTIME_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, R2 keys ou Turnstile de Preview para Production.
+- `RESEND_API_KEY` está observada em Preview, mas a conta Resend não tem domínio verificado; o código de recuperação ainda usa `onboarding@resend.dev`. Antes de habilitar envio, escolher domínio, verificar DNS e atualizar o remetente para o domínio validado.
+- `MOBFLOW_DISPOSABLE_TEST_PROVISIONING_SECRET` é de provisionamento descartável de teste e não deve existir em Production.
+- `GMAIL_SMTP_HOST` e `GMAIL_SMTP_PORT` aparecem em variáveis de Preview antigas; o fluxo atual de recuperação usa Resend, então não presumir que SMTP seja requisito de Production.
+- `MOBFLOW_APP_URL` precisa usar o domínio temporário Production durante os testes, nunca o alias Preview.
