@@ -111,7 +111,6 @@ BEGIN
   WHERE target.id = p_user_id
     AND target.account_id = p_account_id
     AND target.role = 'pdv'
-    AND target.active = true
   LIMIT 1;
 
   IF target_username IS NULL THEN
