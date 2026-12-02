@@ -427,3 +427,14 @@ O schema `admin_internal` concede USAGE a `mobflow_admin_data_preview` e `mobflo
 - manter as chamadas apenas no backend Admin;
 - conceder USAGE/EXECUTE ao novo papel Admin data, sem conceder CREATE;
 - testar a sequência completa e idempotente de exclusão, incluindo falha parcial R2 e retomada.
+
+
+### Recuperação de senha da Gerência — código atual
+
+A rota `src/routes/api/mobflow/manager-password-recovery.ts`:
+- exige `RESEND_API_KEY`;
+- usa `MOBFLOW_APP_URL` com fallback para `https://mobflow-pos-stock.vercel.app`;
+- envia via Resend com remetente fixo `MobFlow <onboarding@resend.dev>`;
+- grava/consulta tokens de recuperação no banco operacional via `getNeonPool()`.
+
+O novo projeto PDV Production ainda tem zero env vars, então o fluxo não está configurado lá. Para Production, além de adicionar as variáveis com valores novos e exclusivos, será necessário alterar o remetente para um endereço no domínio verificado e confirmar que o link usa o novo domínio temporário. Como a conta Resend não tem domínio cadastrado, não ativar a recuperação por e-mail ainda.
