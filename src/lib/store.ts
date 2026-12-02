@@ -1967,11 +1967,19 @@ export const actions = {
     const idempotencyKey = crypto.randomUUID();
     if (isDesktopRuntime()) {
       const queued = enqueueDomainCommand("receivables", { saleId: id, amount, paymentMethod: method, idempotencyKey });
-      if (!queued) throw new Error("Não foi possível guardar o recebimento na fila local. Nenhuma alteração foi aplicada.");
+      if (!queued) throw new Error("Não foi possível preparar o recebimento. Nenhuma alteração foi aplicada.");
+      // The payment becomes visible only after Neon confirms it or the durable
+      // offline outbox confirms that it safely owns the pending command.
+      await confirmLastDomainCommand();
       const date = new Date().toISOString();
-      const payments = [...(sale.payments ?? []), { value: amount, date, method, idempotencyKey, syncStatus: "pending" as const }];
+      const payments = [...(sale.payments ?? []), {
+        value: amount, date, method, idempotencyKey,
+        syncStatus: isDesktopOffline() ? "pending" as const : "synced" as const,
+      }];
       const paidAfter = payments.reduce((sum, payment) => sum + payment.value, 0);
-      set({ sales: state.sales.map((item) => item.id === id ? { ...item, payments, paid: paidAfter >= item.total - 0.005, paidAt: paidAfter >= item.total - 0.005 ? date : undefined } : item) });
+      set({ sales: state.sales.map((item) => item.id === id
+        ? { ...item, payments, paid: paidAfter >= item.total - 0.005, paidAt: paidAfter >= item.total - 0.005 ? date : undefined }
+        : item) });
       return true;
     }
     try {
