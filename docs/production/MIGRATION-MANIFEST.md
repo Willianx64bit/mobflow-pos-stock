@@ -155,3 +155,28 @@ Consulta somente leitura à branch de ensaio identificou duas sobrecargas de `mo
 - Banco PDV Auth Production `mobflow_pdv_auth`: consulta somente leitura confirmou 0 tabelas públicas e 0 tabelas Better Auth (`user`, `account`, `session`, `verification`); não há schema Auth instalado.
 - A validação CI não substitui ensaio de migração nem comprova conexão/isolamento real entre PDV operacional, Auth e Admin.
 - Nenhuma migração, role, grant, dado ou domínio Production foi alterado nesta verificação.
+
+
+## Disponibilidade real de ambientes de ensaio e papéis — 02/12/2026
+
+### Inventário Neon revalidado
+
+- Projetos atualmente listados na organização: `mobflow-pdv-auth-prod`, `mobflow-pdv-prod`, `mobflow-admin-auth-prod`, `mobflow-pdv-realtime-test`, `mobflow-admin-test` e o projeto independente `coletaflow`.
+- O branch `realtime-validation` do projeto `mobflow-pdv-realtime-test` não contém as tabelas/funções operacionais esperadas; a consulta retornou zero para ambas.
+- O branch `mobflow-historical-rehearsal-20261109` desse projeto conecta ao banco `mobflow_auth_import_rehearsal` (15 tabelas públicas, 1 função), ou seja, é um rehearsal de identidade/Auth, não o banco operacional PDV.
+- O projeto `mobflow-admin-test` contém somente o schema de Auth do Admin (9 tabelas públicas: Better Auth + segurança); não é um banco de ensaio do schema operacional PDV.
+- Portanto, **não foi localizado entre os projetos atualmente listados um banco de ensaio operacional PDV completo**. Não iniciar aplicação sequencial das migrações operacionais até recuperar/identificar o ambiente de ensaio correto ou criar um novo branch isolado a partir de baseline validada.
+
+### Papéis observados
+
+- PDV operacional Production: existem `mobflow_pdv_prod`, `mobflow_signup_prod` e `mobflow_admin_data_prod`, mas não existe `mobflow_api`; o owner `mobflow_owner` tem `BYPASSRLS`, `CREATEDB`, `CREATEROLE` e memberships administrativos. Não usar owner como conexão de aplicação. Os papéis existentes ainda não têm grants operacionais porque o schema está vazio.
+- PDV Auth Production: existem `mobflow_pdv_auth_prod` e `mobflow_admin_pdv_auth_prod` sem grants de tabela porque ainda não existem tabelas Better Auth. O papel `mobflow_auth` é privilegiado (`BYPASSRLS`, `CREATEDB`, `CREATEROLE`) e não deve ser usado pela aplicação.
+- Admin Auth Production: existem papéis separados `mobflow_admin_auth_prod` e `mobflow_admin_auth_runtime`, ambos sem `BYPASSRLS`. O runtime possui grants DML sobre as tabelas Better Auth e permissões específicas de segurança; validar cada operação contra o código antes de copiar o modelo para PDV Auth.
+- Admin Auth Production já possui schema e registros existentes. Não usar como alvo de ensaio nem alterar suas credenciais/dados. A existência de papéis com privilégios distintos deve ser preservada e reconciliada com o código atual antes de qualquer rotação.
+
+### Próximo bloqueio técnico
+
+1. Recuperar ou criar um banco/branch operacional de teste com baseline conhecida e dados descartáveis.
+2. Montar manifestos e checksums SHA-256 por destino (PDV operacional, PDV Auth, Admin operacional compartilhado).
+3. Ensaiar cada migração candidata em branch temporário, validar RLS, owners, grants, SECURITY DEFINER, sequências e rollback.
+4. Só depois preparar as migrações de Production; nenhuma alteração de schema/roles/grants foi feita nesta auditoria.
