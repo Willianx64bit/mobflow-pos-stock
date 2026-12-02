@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, LockKeyhole, ReceiptText, LayoutGrid, List } from "lucide-react";
 import { AppHeader } from "@/components/AppHeader";
 import { ProductForm } from "@/components/ProductForm";
-import { searchCatalogProducts, actions, brl, buildPixPayload, effectivePrice, formatCpf, norm, printReceipt, confirmLastDomainCommand, hydrateStore, useStore, type Payment, type Product, type Sale } from "@/lib/store";
+import { searchCatalogProducts, actions, brl, buildPixPayload, effectivePrice, formatCpf, norm, printReceipt, confirmLastDomainCommand, getStoreState, hydrateStore, isOfflineMode, useStore, type Payment, type Product, type Sale } from "@/lib/store";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -201,7 +201,7 @@ function PDV() {
   const [searchingRemote, setSearchingRemote] = useState(false);
   useEffect(() => {
     const term = q.trim();
-    if (term.length < 2 || (typeof navigator !== "undefined" && !navigator.onLine)) {
+    if (term.length < 2 || isOfflineMode() || (typeof navigator !== "undefined" && !navigator.onLine)) {
       setRemoteSearch(null);
       setSearchingRemote(false);
       setLocalFallbackEnabled(true);
@@ -265,7 +265,8 @@ function PDV() {
       if (!sale) { setFlash("Não foi possível preparar a venda. Confira o caixa e os produtos."); return false; }
       await confirmLastDomainCommand();
       actions.clearCartIfUnchanged(checkoutCart);
-      setDone(sale); setReceived(""); setQ(""); setCustomer(""); setCpf(""); setDiscountInput(""); setDiscountType("R$"); setFlash("");
+      const finalizedSale = getStoreState().sales.find((item) => item.id === sale.id) ?? sale;
+      setDone(finalizedSale); setReceived(""); setQ(""); setCustomer(""); setCpf(""); setDiscountInput(""); setDiscountType("R$"); setFlash("");
       return true;
     } catch (error) {
       await hydrateStore().catch(() => undefined);
