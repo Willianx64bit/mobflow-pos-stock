@@ -194,3 +194,28 @@ Consulta somente leitura à branch de ensaio identificou duas sobrecargas de `mo
 - `0006_realtime_signal_without_rls.sql` introduz exceção deliberada sem RLS em `mobflow_realtime_signals`; o isolamento depende de a tabela ser acessada exclusivamente por backend com consulta selada e parâmetros derivados da sessão autenticada. Testar acesso direto, grants e queries de assinatura.
 - `0007_realtime_signal_automatic_only.sql` substitui a função de append e depende de counters, events e realtime signals. Aplicar somente após 0005 e 0006, validando idempotência e ausência de notificação para eventos manuais.
 - Resultado: não existe hoje uma sequência Production linear aprovada. O trabalho necessário é produzir uma baseline limpa para o modelo Better Auth + banco operacional separado, mapear dependências e ensaiar em branch temporário descartável. Não executar a pasta inteira por ordem lexical.
+
+
+## Revalidação da branch histórica e descoberta do banco operacional preenchido — 02/12/2026
+
+A inspeção anterior da branch `mobflow-historical-rehearsal-20261109` considerou apenas o primeiro banco retornado pelo catálogo e, por isso, classificou incorretamente toda a branch como ensaio de Auth. A branch contém múltiplos bancos PostgreSQL; cada banco precisa ser auditado separadamente.
+
+### Bancos encontrados na mesma branch de ensaio
+
+- `mobflow_pdv_clean_start`: schema operacional completo encontrado, com 35 tabelas, 104 índices e funções de aplicação/segurança, incluindo funções auxiliares da extensão pg_trgm. Consulta somente de leitura retornou 1 empresa, 5 perfis, 71.804 produtos, 130 vendas, 158 itens de venda, 10 sessões de caixa e 96.175 movimentações de estoque.
+- `mobflow_pdv_real_backfill`: schema operacional presente, porém as contagens consultadas de empresas, perfis, produtos, vendas, sessões de caixa, movimentos de estoque e app_state foram zero.
+- `mobflow_pdv_test`: contém schema de autenticação e tabelas operacionais de teste.
+- `mobflow_pdv_import_rehearsal` e `mobflow_auth_import_rehearsal`: estruturas de ensaio de importação/Auth; não confundir com o banco operacional preenchido.
+
+### Limites da descoberta
+
+- A branch e o projeto continuam sendo recursos de teste, não Production.
+- O banco `mobflow_pdv_clean_start` é uma base operacional preenchida e pode servir como referência para uma futura cópia descartável de ensaio.
+- A tabela `mobflow_legacy_backfill_runs` existe, mas está vazia. Portanto, não há marcador de backfill que comprove a origem, o hash da origem ou a conclusão formal da carga.
+- A única empresa encontrada foi criada em 12/11/2026 e está com assinatura ativa; isso não prova, por si só, que seja a empresa antiga de Production que precisa ser preservada.
+- Antes de afirmar que os dados correspondem à empresa antiga, comparar a identidade da empresa de forma segura com a origem autorizada, sem expor CNPJ, e-mail, telefone, hashes ou credenciais.
+- A branch filha `admin-pdv-integration-test` no projeto `mobflow-pdv-prod` contém somente 10 tabelas de identidade/estado e sincronização, sem o catálogo operacional completo; não é substituta para o banco histórico preenchido.
+
+### Estado atualizado e próximo passo
+
+O bloqueio anterior foi refinado: já existe uma base operacional preenchida para ensaio, mas a procedência dos dados e a equivalência com a empresa antiga ainda não foram comprovadas. O próximo passo seguro é documentar a origem, comparar o schema e os contratos das APIs, e preparar uma cópia descartável dessa base para ensaiar migrações e rollback. Nenhuma linha, schema, role ou variável foi alterada durante esta revalidação.
