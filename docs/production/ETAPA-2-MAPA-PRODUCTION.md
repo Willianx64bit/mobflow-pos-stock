@@ -341,3 +341,32 @@ O projeto `mobflow-admin-auth-prod` agora tem duas branches READY:
 A branch `production-cutover` não é banco independente: é clone com parent LSN da branch `production`. Contagens agregadas nas duas são idênticas no momento da consulta: 1 usuário, 1 conta, 0 sessões, 1 registro 2FA, 0 verificações e 0 eventos/auditorias nas três tabelas de auditoria consultadas. Não expor dados de usuário ou segredo. Nenhuma gravação foi feita.
 
 O clone pode servir como ponto de ensaio de cutover/rotação, mas não está protegido e compartilha a origem lógica da autenticação existente. Antes de usá-lo, definir como voltar, proteger a branch se o plano permitir e testar login/2FA com o administrador autorizado. Não apontar Vercel para ela ainda.
+
+
+## 16. Auditoria de grants e cobertura RLS — branch histórica PDV
+
+### Papel de aplicação
+
+- `mobflow_api` é NOLOGIN, não é SUPERUSER, não cria roles/bancos e não tem BYPASSRLS.
+- Os grants diretos do `mobflow_api` cobrem 22 tabelas: CRUD nas tabelas operacionais necessárias; SELECT em `companies`, `profiles`, `auth_identity_links` e `user`; INSERT/SELECT/UPDATE restritos nos eventos/estado de segurança, Realtime e sync.
+- A role `mobflow_pdv_prod` é LOGIN e membro de `mobflow_api`. Porém, na branch de ensaio, ela também recebeu CRUD em tabelas Better Auth (`user`, `account`, `session`, `verification`) e SELECT em eventos de pagamento. Isso conflita com a arquitetura desejada de Auth PDV separado. Não copiar esses grants: o runtime operacional Production deve receber apenas a membership/grants operacionais; Better Auth deve usar a conexão Auth isolada.
+- `mobflow_admin_data_preview` é membro de `mobflow_api`; `mobflow_admin_data_prod` é membro de `mobflow_admin_data_preview`. Portanto ambos herdam permissões operacionais do PDV e acesso de autenticação que não pertencem ao Admin data. É mais uma razão para não reutilizar essas roles.
+- `mobflow_preview_app` também é membro de `mobflow_api`, além de ter grants diretos amplos em tabelas sem RLS. Não reutilizar como runtime Production.
+- `mobflow_pdv_test_owner` é LOGIN, tem CREATEDB/CREATEROLE e BYPASSRLS, é membro de roles de teste/Preview/Production e de `neon_superuser`. É exclusivamente owner de ensaio; nunca usar como URL de aplicação.
+
+### Cobertura RLS
+
+Na fotografia atual há 35 tabelas: 21 com RLS habilitado e 14 sem RLS. A maioria das tabelas operacionais de vendas/estoque/produtos/caixa tem policy por `tenant_id = current_setting('app.account_id')`. `app_state` e `profiles` também verificam o contexto da conta/usuário. A tabela `promotion_sync_devices` é a única observada com FORCE RLS.
+
+As 14 tabelas sem RLS incluem estruturas de autenticação Better Auth (`user`, `account`, `session`, `verification`), estruturas administrativas/billing, auditoria e sinal Realtime, além de tabelas internas em `admin_internal`. Para elas, o isolamento depende inteiramente de grants e do banco/role correto. Como o desenho Production separa Auth e dados operacionais, a revisão deve decidir quais tabelas devem sair do banco operacional e quais permanecem sem RLS com grants mínimos. Não declarar isolamento multiempresa aprovado apenas pela contagem de policies.
+
+### Funções SECURITY DEFINER
+
+As sete entradas consultadas têm `search_path=pg_catalog, public`, o que é melhor que search_path mutável; os runtimes não têm CREATE no schema public. Ainda assim, os owners são todos `mobflow_pdv_test_owner` e os ACLs incluem grants Preview em algumas funções. Antes de Production:
+- transferir ownership para role NOLOGIN específica de funções;
+- remover ACLs Preview/Teste e conceder EXECUTE somente a `mobflow_api` Production;
+- manter search_path fixo e qualificar objetos onde possível;
+- rever guards de `session_user` e tenant em cada helper;
+- testar acesso cruzado e chamadas não autorizadas.
+
+Esses dados são da branch de ensaio, não uma declaração de que a Production atual contém essas permissões.
