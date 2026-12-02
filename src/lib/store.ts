@@ -1009,8 +1009,27 @@ function startRealtime(accountId: string) {
     syncWakeListenersInstalled = true;
   }
 
-  // Keep incremental cursor catch-up active on focus/online even when Neon Realtime is not configured.
-  if (!import.meta.env["VITE_NEON_REALTIME_URL"]) return;
+  // PostgreSQL 17 cannot enable Neon Realtime. Until the PG18 cutover, use a small
+  // cursor-based pull while the app is visible; never reload the full tenant snapshot.
+  if (!import.meta.env["VITE_NEON_REALTIME_URL"]) {
+    if (!realtimeCatchupTimer) {
+      realtimeCatchupTimer = setInterval(() => {
+        const activeAccountId = cloudAccountId;
+        if (
+          !activeAccountId ||
+          !cloudReady ||
+          navigator.onLine === false ||
+          document.visibilityState !== "visible"
+        ) return;
+        if (incrementalSyncEnabled()) {
+          void syncNow().catch(() => undefined);
+        } else {
+          void pullReceivingConferenceEvents(activeAccountId).catch(() => undefined);
+        }
+      }, 5_000);
+    }
+    return;
+  }
 
   // Realtime is only a wake-up signal; the client drains the durable outbox and pulls events by cursor.
   void subscribeToTenantEvents(
