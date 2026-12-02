@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AppHeader } from "@/components/AppHeader";
 import { actions, brl, buildPixPayload, printReceipt, useStore, type Sale } from "@/lib/store";
+import { verifyFiadoPassword } from "@/lib/fiado-password";
 
 import { UserRound, ArrowLeft, ReceiptText, LockKeyhole, SlidersHorizontal, CalendarDays } from "lucide-react";
 
@@ -51,7 +52,7 @@ function Fiado() {
     if (change) confirmFiadoChange(change);
   };
 
-  const confirmFiadoChange = (change: () => void | Promise<void>) => {
+  const confirmFiadoChange = async (change: () => void | Promise<void>) => {
     if (authorizing) return;
     setPendingChange(() => change);
     setPasswordInput("");
@@ -61,31 +62,16 @@ function Fiado() {
 
   const submitFiadoPassword = async () => {
     if (authorizing) return;
-    const username = sessionStorage.getItem("mobflow-username")?.trim() || "";
-    if (!username) { setPasswordError("Entre com um usuário do PDV para confirmar esta alteração."); return; }
-    if (!passwordInput) { setPasswordError("Informe sua senha para confirmar."); return; }
-    const cnpj = (localStorage.getItem("mobflow-company-cnpj") || "").replace(/\D/g, "");
-    if (cnpj.length !== 14) { setPasswordError("Não foi possível identificar o CNPJ desta empresa. Entre novamente na gerência e tente de novo."); return; }
     setAuthorizing(true);
     setPasswordError("");
     try {
-      const response = await fetch("/api/mobflow/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({ username, password: passwordInput, cnpj, expectedRole: "pdv" }),
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || !data?.ok || data?.profile?.role !== "pdv") {
-        setPasswordError("Senha incorreta ou usuário do PDV inválido.");
-        return;
-      }
+      await verifyFiadoPassword(passwordInput);
       await pendingChange?.();
       setPasswordModalOpen(false);
       setPasswordInput("");
       setPendingChange(null);
     } catch (error) {
-      setPasswordError(error instanceof Error ? error.message : "Não foi possível concluir a operação. Tente novamente.");
+      setPasswordError(error instanceof Error ? error.message : "Não foi possível confirmar sua senha.");
     } finally {
       setAuthorizing(false);
     }
