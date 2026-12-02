@@ -976,9 +976,6 @@ function pullReceivingConferenceEvents(accountId: string) {
 
 function startRealtime(accountId: string) {
   if (typeof window === "undefined") return;
-  // Realtime is optional until the Production branch has its own Neon endpoint and secret.
-  // Cursor-based incremental catch-up continues on focus/online without a retry loop.
-  if (!import.meta.env["VITE_NEON_REALTIME_URL"]) return;
   if (realtimeOwnerId !== accountId) {
     stopRealtimeSubscription?.();
     stopRealtimeSubscription = null;
@@ -1011,6 +1008,9 @@ function startRealtime(accountId: string) {
     window.addEventListener("online", refreshWhenOnline);
     syncWakeListenersInstalled = true;
   }
+
+  // Keep incremental cursor catch-up active on focus/online even when Neon Realtime is not configured.
+  if (!import.meta.env["VITE_NEON_REALTIME_URL"]) return;
 
   // Realtime is only a wake-up signal; the client drains the durable outbox and pulls events by cursor.
   void subscribeToTenantEvents(
