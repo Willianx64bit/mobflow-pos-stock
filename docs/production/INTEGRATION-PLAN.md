@@ -81,3 +81,9 @@ Não copiar arquivos grandes do desktop por cima da migration sem revisão. Não
 - Mantido `clearTenant(tenantId)` como operação de reset completo, explicitamente distinta da limpeza de operações.
 - Não alterei o store nem liguei a limpeza a nenhuma ação da interface. Nenhuma operação existente foi apagada.
 - Validação ainda pendente: testes automatizados/build. A implementação foi revisada estaticamente; não foi adicionada dependência de teste nem alterado o lockfile.
+
+
+## Pipeline de validação para a branch de integração
+- Criado `.github/workflows/integration-validation.yml` para executar `bun install --frozen-lockfile`, `bun run test` e `bun run build` em pushes da branch de integração e PRs para `migration/neon-preparation`.
+- O primeiro deploy Vercel do commit anterior ficou `READY`; o commit que adiciona o workflow está com Preview em construção no momento desta atualização.
+- A Vercel executa o build de aplicação, mas isso não substitui Vitest. O resultado do GitHub Actions ainda precisa ser confirmado; não declarar testes verdes antes do check aparecer.
