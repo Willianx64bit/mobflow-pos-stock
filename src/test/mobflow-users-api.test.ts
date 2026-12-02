@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 const { client, connect, deleteCredentials } = vi.hoisted(() => {
   const query = vi.fn();
@@ -47,7 +48,10 @@ function deleteRequest() {
 }
 
 describe("MobFlow PDV user lifecycle across operational and Auth databases", () => {
+  const originalProvider = process.env["MOBFLOW_AUTH_PROVIDER"];
+
   beforeEach(() => {
+    process.env["MOBFLOW_AUTH_PROVIDER"] = "better-auth";
     vi.clearAllMocks();
     connect.mockResolvedValue(client);
     client.query.mockImplementation(async (sql: string) => {
@@ -60,6 +64,8 @@ describe("MobFlow PDV user lifecycle across operational and Auth databases", () 
   });
 
   afterEach(() => {
+    if (originalProvider === undefined) delete process.env["MOBFLOW_AUTH_PROVIDER"];
+    else process.env["MOBFLOW_AUTH_PROVIDER"] = originalProvider;
     vi.restoreAllMocks();
   });
 
@@ -77,7 +83,7 @@ describe("MobFlow PDV user lifecycle across operational and Auth databases", () 
   });
 
   it("keeps the SQL soft-delete helper idempotent for an inactive PDV profile", () => {
-    const sql = readFileSync(new URL("../../neon/migrations/202612020001_auth_database_split_user_lifecycle.sql", import.meta.url), "utf8");
+    const sql = readFileSync(resolve(process.cwd(), "neon/migrations/202612020001_auth_database_split_user_lifecycle.sql"), "utf8");
     const start = sql.indexOf("CREATE OR REPLACE FUNCTION public.mobflow_delete_pdv_user");
     const end = sql.indexOf("$function$;", start);
     expect(start).toBeGreaterThanOrEqual(0);
