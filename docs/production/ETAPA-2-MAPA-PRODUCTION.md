@@ -34,7 +34,7 @@
 - Os domínios `mobflow-admin-gestao.vercel.app` e `mobflow-pdv-gestao.vercel.app` permanecem preservados como Preview.
 - Não alterar aliases oficiais nem trocar o destino do EXE antes da validação do novo Production.
 - O projeto antigo Admin ainda mantém variáveis Supabase no escopo Production; não removê-las antes de confirmar o corte.
-- No Admin antigo, `BETTER_AUTH_URL` e `BETTER_AUTH_TRUSTED_ORIGINS` do escopo Production apontam para o domínio `mobflow-admin-gestao.vercel.app`, que é o alias de Preview.
+- No Admin antigo, os comentários das variáveis `BETTER_AUTH_URL` e `BETTER_AUTH_TRUSTED_ORIGINS` no escopo Production dizem “official Admin Production origin”, mas o valor efetivo não ficou visível na consulta sem descriptografar. Um relatório anterior sinalizou possível conflito com o alias `mobflow-admin-gestao.vercel.app` (Preview). Tratar o host como pendente de reconciliação, sem assumir que comentário ou relatório antigo está correto.
 - `MOBFLOW_DATA_DATABASE_URL` não está configurada no escopo Production do Admin antigo.
 - No PDV antigo, há variáveis no escopo Production cujos comentários indicam destinos de Preview/ensaio, incluindo `NEON_DATABASE_URL`, Realtime e Better Auth. Não reutilizar esses valores no novo projeto.
 - A branch de integração não tinha variáveis Vercel Preview específicas na última consulta. O deployment READY comprova build, não conectividade real com Neon.
