@@ -74,3 +74,10 @@ Não copiar arquivos grandes do desktop por cima da migration sem revisão. Não
 - Na branch Neon atual, quando o envio fica offline, o comando pode ser salvo na outbox, mas a promessa rejeita para informar que ainda não houve confirmação; a tela mantém carrinho e não registra a venda/baixa de estoque localmente. Isso evita falso sucesso, mas ainda não entrega o fluxo offline completo esperado para o EXE.
 - Na branch desktop, quando a transação online confirma, a venda local é marcada como sincronizada; quando há falha de transporte e a outbox IndexedDB confirma persistência, o estado local recebe a venda e estoque como pendentes e só então limpa o carrinho. A mesma chave idempotente protege uma eventual repetição se a conexão cair depois do commit no Neon.
 - Portanto, o port deve manter a confirmação atual do checkout, mas permitir uma segunda condição segura no EXE: confirmação de persistência local durável (não simples tentativa de enqueue) acompanhada de estado `pending`; nunca confundir essa condição com venda confirmada online. O estado visual deve distinguir claramente pendente/offline de sincronizado.
+
+
+## Correção isolada da limpeza da outbox
+- Adicionado `SyncOutbox.clearCommands(tenantId)`: remove apenas comandos pendentes/falhos daquele tenant, sem apagar cursores incrementais nem marcadores de bootstrap.
+- Mantido `clearTenant(tenantId)` como operação de reset completo, explicitamente distinta da limpeza de operações.
+- Não alterei o store nem liguei a limpeza a nenhuma ação da interface. Nenhuma operação existente foi apagada.
+- Validação ainda pendente: testes automatizados/build. A implementação foi revisada estaticamente; não foi adicionada dependência de teste nem alterado o lockfile.
