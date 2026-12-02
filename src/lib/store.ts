@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { subscribeToTenantEvents } from "@/lib/neon-realtime";
-import { SyncOutbox, createSyncCommand, pullSyncEvents, runIncrementalSync } from "@/lib/sync-outbox";
+import { SyncOutbox, createSyncCommand, flushSyncOutbox, pullSyncEvents, runIncrementalSync } from "@/lib/sync-outbox";
 import { applySyncEventsToState, UnsupportedSyncEventError } from "@/lib/sync-event-apply";
 import { getOfflineCatalogStatus, readOfflineCatalog, removeOfflineCatalogProduct, replaceOfflineCatalog, upsertOfflineCatalogProducts } from "@/lib/product-catalog";
 
@@ -105,7 +105,7 @@ let persistRequested = false;
 let persistWorker: Promise<void> | null = null;
 let stopRealtimeSubscription: (() => void) | null = null;
 let syncFallbackInFlight = false;
-let syncInFlight: Promise<{ sent: number; failed: number; pending: number; applied: number; cursor: string; hasMore: boolean; reconciliationRequired?: boolean; reconciliationReason?: string }> | null = null;
+let syncInFlight: Promise<{ sent: number; failed: number; pending: number; applied: number; cursor: string; hasMore: boolean; lastError?: string; reconciliationRequired?: boolean; reconciliationReason?: string }> | null = null;
 let syncRefreshPending = false;
 let refreshAfterPersist = false;
 let syncWakeListenersInstalled = false;
@@ -115,7 +115,18 @@ let realtimeCatchupTimer: ReturnType<typeof setInterval> | null = null;
 let realtimeRevision = 0;
 const listeners = new Set<() => void>();
 const syncOutbox = new SyncOutbox();
+let outboxFlushInFlight: Promise<Awaited<ReturnType<typeof flushSyncOutbox>>> | null = null;
 let lastDomainCommandPromise: Promise<void> | null = null;
+
+function flushDesktopOutbox(tenantId: string) {
+  if (outboxFlushInFlight) return outboxFlushInFlight;
+  const running = flushSyncOutbox(syncOutbox, tenantId);
+  const shared = running.finally(() => {
+    if (outboxFlushInFlight === shared) outboxFlushInFlight = null;
+  });
+  outboxFlushInFlight = shared;
+  return shared;
+}
 // Keep the command cutover fail-closed until the Neon snapshot bootstrap has relational projections.
 const incrementalSyncEnabled = () =>
   import.meta.env["VITE_MOBFLOW_INCREMENTAL_SYNC"] === "true" &&
@@ -1718,13 +1729,39 @@ async function performSyncNow(options: { retryFailed?: boolean } = {}) {
       try { tenantId = localStorage.getItem(OWNER_KEY); } catch {}
     }
     if (!tenantId) return { sent: 0, failed: 0, pending: 0, applied: 0, cursor: "0", hasMore: false };
+    if (isDesktopRuntime() && (!cloudReady || cloudAccountId !== tenantId)) await hydrateStore();
+    if (isDesktopRuntime() && (!cloudReady || cloudAccountId !== tenantId)) {
+      throw new Error("A sessão online da empresa ainda não foi restabelecida. Os comandos continuam guardados localmente.");
+    }
     await restoreOutboxBackup(tenantId);
+    if (options.retryFailed && outboxFlushInFlight) await outboxFlushInFlight.catch(() => undefined);
+    if (options.retryFailed) await syncOutbox.retryFailed(tenantId);
+
+    let sent = 0;
+    let lastError: string | undefined;
+    if (isDesktopRuntime() && cloudReady && cloudAccountId === tenantId) {
+      const pushed = await flushDesktopOutbox(tenantId);
+      sent = pushed.sent;
+      lastError = pushed.lastError;
+      if (sent > 0) await refreshFromCloud(tenantId, true);
+    }
     const [failed, pending, cursor] = await Promise.all([
       syncOutbox.failedCount(tenantId),
       syncOutbox.pendingCount(tenantId),
       syncOutbox.getCursor(tenantId),
     ]);
-    return { sent: 0, failed, pending, applied: 0, cursor, hasMore: false };
+    if (isDesktopRuntime()) {
+      if (cloudReady && cloudAccountId === tenantId) {
+        sessionStorage.removeItem("mobflow-desktop-offline");
+        if (pending === 0 && failed === 0) {
+          try { localStorage.setItem(offlineCacheTimestampKey(tenantId), new Date().toISOString()); } catch {}
+        }
+      } else {
+        sessionStorage.setItem("mobflow-desktop-offline", "1");
+      }
+      window.dispatchEvent(new Event("mobflow-offline-state-changed"));
+    }
+    return { sent, failed, pending, applied: 0, cursor, hasMore: false, ...(lastError ? { lastError } : {}) };
   }
 
   // O botão manual também pode ser acionado antes da hidratação inicial do app.
