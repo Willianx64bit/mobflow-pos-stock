@@ -338,9 +338,11 @@ async function handleUsers(request: Request) {
       const password = String(body["password"] ?? "");
       if (password.length < 6) deny("A senha precisa ter pelo menos 6 caracteres.");
       const hash = await bcrypt.hash(password, 12);
-      await updateMobFlowCredentialPassword(userId, hash);
+      // No operational rows change in this action; commit the authorization check
+      // before updating the separate Auth database to avoid a cross-database partial commit.
       await client.query("COMMIT");
       transactionOpen = false;
+      await updateMobFlowCredentialPassword(userId, hash);
       return Response.json({ ok: true });
     }
 
