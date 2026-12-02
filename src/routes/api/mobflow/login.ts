@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
 import { getNeonPool } from "@/lib/server/neon";
+import { createMobFlowCredentialUser, deleteMobFlowCredentialUsers, getMobFlowCredential } from "@/lib/server/auth-db";
 import {
   checkLoginSecurity,
   recordLoginFailure,
@@ -73,6 +74,7 @@ export async function handleMobFlowLogin(request: Request) {
   const client = await getNeonPool().connect();
   let open = false;
   let loginLockKey: string | null = null;
+  let authUserCreatedId: string | null = null;
   try {
     loginLockKey = await acquireLoginAttemptLock(client, username);
     if (!loginLockKey) {
@@ -104,6 +106,7 @@ export async function handleMobFlowLogin(request: Request) {
     );
     let profile = found.rows[0] ?? null;
     let firstManagerLogin = false;
+    let authEmail: string | null = null;
 
     if (profile?.account_id) {
       await client.query(
@@ -146,13 +149,11 @@ export async function handleMobFlowLogin(request: Request) {
         );
         firstManagerLogin = securityResult.rows[0]?.first_manager_login === true;
       }
-      const account = await client.query<{ password: string | null }>(
-        "SELECT public.mobflow_get_login_credential($1::uuid) AS password",
-        [profile.id],
-      );
-      if (!account.rows[0]?.password || !(await bcrypt.compare(password, account.rows[0].password))) {
+      const credential = await getMobFlowCredential(profile.id);
+      if (!credential?.passwordHash || !(await bcrypt.compare(password, credential.passwordHash))) {
         deny("Usuário ou senha inválido.");
       }
+      authEmail = credential.email;
     } else {
       if (expectedRole !== "manager") deny("Usuário do PDV não encontrado. Cadastre-o primeiro pela gerência da empresa.");
       if (cnpj.length !== 14) deny("Para acessar a gerência, informe o CNPJ da empresa.", 400);
@@ -165,16 +166,9 @@ export async function handleMobFlowLogin(request: Request) {
       const id = randomUUID();
       const now = new Date();
       const hash = await bcrypt.hash(password, 12);
-      await client.query(
-        `INSERT INTO public."user" (id,name,email,"emailVerified","createdAt","updatedAt")
-         VALUES ($1,$2,$3,true,$4,$4)`,
-        [id, username, emailFor(username, id), now],
-      );
-      await client.query(
-        `INSERT INTO public."account" (id,"accountId","providerId","userId",password,"createdAt","updatedAt")
-         VALUES ($1,$1,'credential',$1,$2,$3,$3)`,
-        [id, hash, now],
-      );
+      const email = emailFor(username, id);
+      await createMobFlowCredentialUser({ id, name: username, email, passwordHash: hash, now });
+      authUserCreatedId = id;
       await client.query(
         `INSERT INTO public.profiles (id,username,cnpj,account_id,role,active,display_name,permissions)
          VALUES ($1,$2,$3,$1,'manager',true,$2,$4::jsonb)`,
@@ -182,13 +176,9 @@ export async function handleMobFlowLogin(request: Request) {
       );
       profile = { id, username, cnpj, account_id: id, role: "manager", active: true, display_name: username, permissions: MANAGER_PERMISSIONS };
       firstManagerLogin = existing.rows.length === 0;
+      authEmail = email;
     }
 
-    const authUser = await client.query<{ email: string }>(
-      `SELECT email FROM public."user" WHERE id=$1 LIMIT 1`,
-      [profile.id],
-    );
-    const authEmail = authUser.rows[0]?.email;
     if (!authEmail) deny("Não foi possível localizar a identidade de autenticação deste usuário.", 503);
 
     await recordLoginSuccess(client, request, username, cnpj.length === 14 ? cnpj : undefined);
@@ -221,6 +211,7 @@ export async function handleMobFlowLogin(request: Request) {
   } catch (error) {
     if (open) await client.query("ROLLBACK").catch(() => undefined);
     open = false;
+    if (authUserCreatedId) await deleteMobFlowCredentialUsers([authUserCreatedId]).catch((cleanupError) => console.error("[MobFlow login Auth compensation]", cleanupError instanceof Error ? cleanupError.message : "unknown"));
     if (error instanceof LoginError) {
       if (username) {
         try {

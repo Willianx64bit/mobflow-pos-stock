@@ -3,6 +3,7 @@ import { DeleteObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client
 import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
 import { getNeonPool, getSignupPool } from "@/lib/server/neon";
+import { createMobFlowCredentialUser, deleteMobFlowCredentialUsers, updateMobFlowCredentialUserDetails, restoreMobFlowCredentialUserDetails } from "@/lib/server/auth-db";
 import { enforcePublicRateLimit } from "@/lib/server/auth-security";
 
 const MANAGER_PERMISSIONS = ["PDV", "Conferência", "Validade", "Fiado", "Gerência"];
@@ -136,6 +137,8 @@ async function completeManagerSetup(body: Record<string, unknown>) {
   if (password.length < 8 || password.length > 128) return errorResponse("A senha precisa ter pelo menos 8 caracteres.");
 
   const client = await getSignupPool().connect();
+  let previousAuthUser: Awaited<ReturnType<typeof updateMobFlowCredentialUserDetails>> | null = null;
+  let setupAccountId: string | null = null;
   try {
     await client.query("BEGIN");
     const companyResult = await client.query<{ account_id: string; company_name: string; manager_setup_completed_at: string | null }>(
@@ -144,6 +147,7 @@ async function completeManagerSetup(body: Record<string, unknown>) {
       [cnpj, setupToken],
     );
     const company = companyResult.rows[0];
+    setupAccountId = company?.account_id ?? null;
     if (!company || company.manager_setup_completed_at) {
       await client.query("ROLLBACK");
       return errorResponse("Link de primeiro acesso inválido ou já utilizado.", 409);
@@ -157,20 +161,11 @@ async function completeManagerSetup(body: Record<string, unknown>) {
       await client.query("ROLLBACK");
       return errorResponse("Esse nome de usuário já está em uso.", 409);
     }
-    const updatedUser = await client.query(
-      `UPDATE public."user" SET email=$2,name=$3,"emailVerified"=true,"updatedAt"=now() WHERE id=$1`,
-      [company.account_id, authEmail(username), username],
-    );
-    if (!updatedUser.rowCount) {
-      await client.query("ROLLBACK");
-      return errorResponse("Não foi possível localizar a conta do primeiro acesso.", 404);
-    }
-    await client.query(
-      `UPDATE public."account" SET password=$2,"updatedAt"=now()
-       WHERE "userId"=$1 AND "providerId"='credential' AND "accountId"=$1`,
-      [company.account_id, await bcrypt.hash(password, 12)],
-    );
-    await client.query('DELETE FROM public."session" WHERE "userId"=$1', [company.account_id]);
+    previousAuthUser = await updateMobFlowCredentialUserDetails(company.account_id, {
+      name: username,
+      email: authEmail(username),
+      passwordHash: await bcrypt.hash(password, 12),
+    });
     await client.query(
       `UPDATE public.profiles SET username=$2,display_name=$3,permissions=$4::jsonb
        WHERE id=$1`,
@@ -185,6 +180,7 @@ async function completeManagerSetup(body: Record<string, unknown>) {
     return Response.json({ ok: true, message: "Acesso do gerente configurado. O pagamento ainda depende da aprovação manual." });
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
+    if (previousAuthUser) await restoreMobFlowCredentialUserDetails(setupAccountId ?? "", previousAuthUser).catch((restoreError) => console.error("[MobFlow manager setup Auth compensation]", restoreError instanceof Error ? restoreError.message : "unknown"));
     console.error("[MobFlow manager setup]", error instanceof Error ? error.message : "unknown error");
     return errorResponse("Não foi possível concluir o primeiro acesso.", 500);
   } finally {
@@ -250,6 +246,7 @@ async function createCompany(body: Record<string, unknown>) {
   const contractedAmount = paymentSettings.contracted_amount;
 
   const client = await getSignupPool().connect();
+  let authUserCreatedId: string | null = null;
   try {
     await client.query("BEGIN");
     const duplicates = await client.query(
@@ -271,16 +268,8 @@ async function createCompany(body: Record<string, unknown>) {
     // Set tenant context before inserting profiles, companies and initial state.
     await client.query("SELECT set_config('app.account_id', $1, true)", [id]);
     const passwordHash = await bcrypt.hash(password, 12);
-    await client.query(
-      `INSERT INTO public."user" (id,name,email,"emailVerified","createdAt","updatedAt")
-       VALUES ($1,$2,$3,true,$4,$4)`,
-      [id, username, authEmail(username), now],
-    );
-    await client.query(
-      `INSERT INTO public."account" (id,"accountId","providerId","userId",password,"createdAt","updatedAt")
-       VALUES ($1,$1,'credential',$1,$2,$3,$3)`,
-      [id, passwordHash, now],
-    );
+    await createMobFlowCredentialUser({ id, name: username, email: authEmail(username), passwordHash, now });
+    authUserCreatedId = id;
     await client.query(
       `INSERT INTO public.profiles (id,username,cnpj,account_id,role,active,display_name,permissions)
        VALUES ($1,$2,$3,$1,'manager',true,$4,$5::jsonb)`,
@@ -335,6 +324,7 @@ async function createCompany(body: Record<string, unknown>) {
     }, { status: 201 });
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
+    if (authUserCreatedId) await deleteMobFlowCredentialUsers([authUserCreatedId]).catch((cleanupError) => console.error("[MobFlow signup Auth compensation]", cleanupError instanceof Error ? cleanupError.message : "unknown"));
     // Temporary, non-sensitive diagnostics: identify the exact database role used by this Preview route.
     try {
       const identity = await client.query<{ database_name: string; role_name: string }>(

@@ -1,6 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
+import bcrypt from "bcryptjs";
 import { createHash, randomBytes } from "node:crypto";
 import { getNeonPool } from "@/lib/server/neon";
+import { updateMobFlowCredentialPassword, restoreMobFlowCredentialPassword } from "@/lib/server/auth-db";
 import { enforcePublicRateLimit } from "@/lib/server/auth-security";
 
 const sha256 = (value: string) => createHash("sha256").update(value, "utf8").digest("hex");
@@ -15,7 +17,8 @@ async function requestRecovery(body: Record<string, unknown>) {
   }
 
   const resendApiKey = process.env["RESEND_API_KEY"];
-  if (!resendApiKey) {
+  const fromEmail = process.env["RESEND_FROM_EMAIL"]?.trim() || (process.env["VERCEL_ENV"] !== "production" ? "MobFlow <onboarding@resend.dev>" : "");
+  if (!resendApiKey || !fromEmail) {
     return Response.json({ ok: false, error: "O envio de e-mail ainda não está configurado. Tente novamente mais tarde." }, { status: 503 });
   }
 
@@ -76,7 +79,7 @@ async function requestRecovery(body: Record<string, unknown>) {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          from: "MobFlow <onboarding@resend.dev>",
+          from: fromEmail,
           to: [email],
           subject: "Recuperação da senha da Gerência — MobFlow",
           html,
@@ -111,6 +114,8 @@ async function resetRecovery(body: Record<string, unknown>) {
   }
 
   const client = await getNeonPool().connect();
+  let authUserId: string | null = null;
+  let previousAuthPasswordHash: string | null = null;
   try {
     await client.query("BEGIN");
     const tokenHash = sha256(token);
@@ -140,6 +145,13 @@ async function resetRecovery(body: Record<string, unknown>) {
       return Response.json({ ok: false, error: "Este link já foi usado ou expirou. Solicite um novo link." }, { status: 400 });
     }
 
+    const manager = await client.query<{ id: string }>(
+      "SELECT id::text FROM public.profiles WHERE account_id=$1 AND role='manager' AND active=true ORDER BY created_at DESC LIMIT 1",
+      [recovery.account_id],
+    );
+    authUserId = manager.rows[0]?.id ?? null;
+    if (!authUserId) throw new Error("Não foi possível localizar a identidade Better Auth da Gerência.");
+    previousAuthPasswordHash = await updateMobFlowCredentialPassword(authUserId, await bcrypt.hash(password, 12));
     await client.query(
       `INSERT INTO public.manager_security_by_account (account_id,password_hash,updated_at)
        VALUES ($1,$2,now())
@@ -150,6 +162,11 @@ async function resetRecovery(body: Record<string, unknown>) {
     return Response.json({ ok: true, message: "Senha da Gerência alterada. Agora você já pode entrar com a nova senha." });
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
+    if (authUserId && previousAuthPasswordHash) {
+      await restoreMobFlowCredentialPassword(authUserId, previousAuthPasswordHash).catch((restoreError) => {
+        console.error("[MobFlow recovery Auth compensation]", restoreError instanceof Error ? restoreError.message : "unknown");
+      });
+    }
     console.error("[MobFlow recovery reset]", error instanceof Error ? error.message : "unknown error");
     return Response.json({ ok: false, error: "Não foi possível concluir a recuperação agora." }, { status: 500 });
   } finally {

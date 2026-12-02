@@ -47,10 +47,26 @@ function createAuthInstance(database: Pool, baseURL: string, secret: string, tru
  * Existing Supabase bcrypt hashes can be imported into Better Auth's
  * account.password column and verified by the custom bcrypt verifier.
  */
+function getAuthPool(): Pool {
+  if (pool) return pool;
+  const databaseUrl = process.env["MOBFLOW_AUTH_DATABASE_URL"]?.trim() || requiredEnv("NEON_DATABASE_URL");
+  pool = new Pool({
+    connectionString: databaseUrl,
+    max: 5,
+    idleTimeoutMillis: 10_000,
+    connectionTimeoutMillis: 10_000,
+  });
+  return pool;
+}
+
+/** Dedicated Better Auth database pool for user/account/session lifecycle operations. */
+export function getMobFlowAuthPool(): Pool {
+  return getAuthPool();
+}
+
 export function getMobFlowBetterAuth() {
   if (authInstance) return authInstance;
 
-  const databaseUrl = process.env["MOBFLOW_AUTH_DATABASE_URL"]?.trim() || requiredEnv("NEON_DATABASE_URL");
   const secret = requiredEnv("BETTER_AUTH_SECRET");
   const baseURL = requiredEnv("BETTER_AUTH_URL");
   const trustedOrigins = (process.env["BETTER_AUTH_TRUSTED_ORIGINS"] || baseURL)
@@ -58,14 +74,7 @@ export function getMobFlowBetterAuth() {
     .map((origin) => origin.trim())
     .filter(Boolean);
 
-  pool = new Pool({
-    connectionString: databaseUrl,
-    max: 5,
-    idleTimeoutMillis: 10_000,
-    connectionTimeoutMillis: 10_000,
-  });
-
-  authInstance = createAuthInstance(pool, baseURL, secret, trustedOrigins);
+  authInstance = createAuthInstance(getAuthPool(), baseURL, secret, trustedOrigins);
 
   return authInstance;
 }

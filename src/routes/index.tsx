@@ -3,7 +3,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, LockKeyhole, ReceiptText, LayoutGrid, List } from "lucide-react";
 import { AppHeader } from "@/components/AppHeader";
 import { ProductForm } from "@/components/ProductForm";
-import { searchCatalogProducts, actions, brl, buildPixPayload, effectivePrice, formatCpf, norm, printReceipt, confirmLastDomainCommand, hydrateStore, useStore, type Payment, type Product, type Sale } from "@/lib/store";
+import { buildLocalProductSearchIndex, createOfflineProductSearchClient, searchIndexedLocalProducts, type OfflineProductSearchClient } from "@/lib/product-search";
+import { searchCatalogProducts, actions, brl, buildPixPayload, effectivePrice, formatCpf, norm, printReceipt, confirmLastDomainCommand, getStoreState, hydrateStore, isOfflineMode, useStore, type Payment, type Product, type Sale } from "@/lib/store";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -21,6 +22,18 @@ const PAYMENTS: Payment[] = ["Dinheiro", "Cartão", "Pix", "Fiado"];
 
 function PDV() {
   const products = useStore((s) => s.products);
+  const [desktopOffline, setDesktopOffline] = useState(() => isOfflineMode());
+  useEffect(() => {
+    const refreshOfflineState = () => setDesktopOffline(isOfflineMode());
+    window.addEventListener("mobflow-offline-state-changed", refreshOfflineState);
+    window.addEventListener("online", refreshOfflineState);
+    window.addEventListener("offline", refreshOfflineState);
+    return () => {
+      window.removeEventListener("mobflow-offline-state-changed", refreshOfflineState);
+      window.removeEventListener("online", refreshOfflineState);
+      window.removeEventListener("offline", refreshOfflineState);
+    };
+  }, []);
   const sellableProducts = useMemo(() => products.filter((product) => Number.isFinite(product.price) && product.price > 0.01), [products]);
   const barcodeIndex = useMemo(() => {
     const index = new Map<string, Product>();
@@ -186,22 +199,98 @@ function PDV() {
     }, 120);
   };
 
+  const [debouncedQ, setDebouncedQ] = useState("");
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQ(q), 120);
+    return () => window.clearTimeout(timer);
+  }, [q]);
+
   const [localFallbackEnabled, setLocalFallbackEnabled] = useState(false);
-  const localResults = useMemo(() => {
-    const n = norm(q.trim());
-    if (n.length >= 2 && !localFallbackEnabled) return [];
-    const matches = n.length < 2
-      ? sellableProducts
-      : sellableProducts.filter((p) => norm(p.name).includes(n) || p.code.includes(n) || (p.barcodes ?? []).some((code) => code.includes(n)) || norm(p.category).includes(n));
-    // Keep the offline/local fallback bounded: a large catalog must never
-    // create thousands of product cards in the PDV at once.
-    return matches.slice(0, 50);
-  }, [q, sellableProducts, localFallbackEnabled]);
+  const offlineCatalogSearch = desktopOffline || (typeof navigator !== "undefined" && !navigator.onLine);
+  const offlineTenantId = typeof window !== "undefined" ? localStorage.getItem("mobflow:owner") || "" : "";
+  const offlineSearchClientRef = useRef<OfflineProductSearchClient | null>(null);
+  const [offlineSearchReady, setOfflineSearchReady] = useState(false);
+  const [offlineSearchFallback, setOfflineSearchFallback] = useState(false);
+  const [localResults, setLocalResults] = useState<Product[]>([]);
+  const productById = useMemo(() => new Map(sellableProducts.map((product) => [product.id, product])), [sellableProducts]);
+  const fallbackSearchIndex = useMemo(
+    () => offlineSearchFallback || (localFallbackEnabled && !offlineCatalogSearch) ? buildLocalProductSearchIndex(sellableProducts) : null,
+    [localFallbackEnabled, offlineSearchFallback, offlineCatalogSearch, sellableProducts],
+  );
+
+  useEffect(() => {
+    if (!offlineCatalogSearch || !offlineTenantId) {
+      setOfflineSearchReady(false);
+      setOfflineSearchFallback(offlineCatalogSearch);
+      setLocalResults([]);
+      return;
+    }
+    let cancelled = false;
+    let client: OfflineProductSearchClient;
+    try {
+      client = createOfflineProductSearchClient(offlineTenantId);
+      offlineSearchClientRef.current = client;
+    } catch (error) {
+      console.warn("[MobFlow Offline Search] Worker indisponível; usando busca local de segurança.", error);
+      setOfflineSearchFallback(true);
+      return;
+    }
+    setOfflineSearchReady(false);
+    setOfflineSearchFallback(false);
+    void client.initialize().then(() => {
+      if (!cancelled) setOfflineSearchReady(true);
+    }).catch((error) => {
+      console.warn("[MobFlow Offline Search] Não foi possível preparar o índice persistente.", error);
+      if (!cancelled) setOfflineSearchFallback(true);
+    });
+    return () => {
+      cancelled = true;
+      client.destroy();
+      if (offlineSearchClientRef.current === client) offlineSearchClientRef.current = null;
+    };
+  }, [offlineCatalogSearch, offlineTenantId]);
+
+  useEffect(() => {
+    const term = debouncedQ.trim();
+    if (term.length === 1) {
+      setLocalResults([]);
+      return;
+    }
+    if (term.length >= 2) {
+      const exact = barcodeIndex.get(term);
+      if (exact) {
+        setLocalResults([exact]);
+        return;
+      }
+      if (offlineCatalogSearch || localFallbackEnabled) {
+        if (offlineSearchFallback || !offlineSearchClientRef.current || !offlineSearchReady) {
+          setLocalResults(fallbackSearchIndex ? searchIndexedLocalProducts(fallbackSearchIndex, term, 50) : []);
+          return;
+        }
+        const client = offlineSearchClientRef.current;
+        let active = true;
+        void client.search(term, 50).then((ids) => {
+          if (active) setLocalResults(ids.map((id) => productById.get(id)).filter((product): product is Product => Boolean(product)));
+        }).catch((error) => {
+          console.warn("[MobFlow Offline Search] Consulta falhou; ativando busca local de segurança.", error);
+          if (active) {
+            setOfflineSearchFallback(true);
+            setLocalResults(fallbackSearchIndex ? searchIndexedLocalProducts(fallbackSearchIndex, term, 50) : []);
+          }
+        });
+        return () => { active = false; };
+      }
+      setLocalResults([]);
+      return;
+    }
+    setLocalResults(sellableProducts.slice(0, 50));
+  }, [debouncedQ, offlineCatalogSearch, offlineSearchReady, offlineSearchFallback, fallbackSearchIndex, localFallbackEnabled, productById, barcodeIndex, sellableProducts]);
+
   const [remoteSearch, setRemoteSearch] = useState<{ query: string; products: Product[] } | null>(null);
   const [searchingRemote, setSearchingRemote] = useState(false);
   useEffect(() => {
     const term = q.trim();
-    if (term.length < 2 || (typeof navigator !== "undefined" && !navigator.onLine)) {
+    if (term.length < 2 || desktopOffline || (typeof navigator !== "undefined" && !navigator.onLine)) {
       setRemoteSearch(null);
       setSearchingRemote(false);
       setLocalFallbackEnabled(true);
@@ -217,13 +306,17 @@ function PDV() {
         setRemoteSearch(found ? { query: term, products: found.filter((p) => Number.isFinite(p.price) && p.price > 0.01) } : null);
         setLocalFallbackEnabled(!found);
         setSearchingRemote(false);
+      }).catch(() => {
+        if (!active) return;
+        setLocalFallbackEnabled(true);
+        setSearchingRemote(false);
       });
     }, 220);
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [q]);
+  }, [q, desktopOffline]);
   const results = q.trim().length === 1 ? [] : remoteSearch?.query === q.trim() ? remoteSearch.products : localResults;
 
   const lines = cart.map((c) => ({ ...c, p: products.find((p) => p.id === c.productId)! })).filter((l) => l.p);
@@ -265,7 +358,8 @@ function PDV() {
       if (!sale) { setFlash("Não foi possível preparar a venda. Confira o caixa e os produtos."); return false; }
       await confirmLastDomainCommand();
       actions.clearCartIfUnchanged(checkoutCart);
-      setDone(sale); setReceived(""); setQ(""); setCustomer(""); setCpf(""); setDiscountInput(""); setDiscountType("R$"); setFlash("");
+      const finalizedSale = getStoreState().sales.find((item) => item.id === sale.id) ?? sale;
+      setDone(finalizedSale); setReceived(""); setQ(""); setCustomer(""); setCpf(""); setDiscountInput(""); setDiscountType("R$"); setFlash("");
       return true;
     } catch (error) {
       await hydrateStore().catch(() => undefined);

@@ -1,7 +1,9 @@
 import { useSyncExternalStore } from "react";
 import { subscribeToTenantEvents } from "@/lib/neon-realtime";
-import { SyncOutbox, createSyncCommand, pullSyncEvents, runIncrementalSync } from "@/lib/sync-outbox";
+import { SyncOutbox, createSyncCommand, flushSyncOutbox, pullSyncEvents, runIncrementalSync } from "@/lib/sync-outbox";
 import { applySyncEventsToState, UnsupportedSyncEventError } from "@/lib/sync-event-apply";
+import { getOfflineCatalogStatus, readOfflineCatalog, removeOfflineCatalogProduct, replaceOfflineCatalog, upsertOfflineCatalogProducts } from "@/lib/product-catalog";
+import { refreshOfflineProductSearchIndex, syncOfflineProductSearchDelta } from "@/lib/product-search";
 
 export type Product = { id: string; version?: number; active?: boolean; code: string; barcodes?: string[]; ref?: string | undefined; name: string; price: number; cost?: number | undefined; stock: number; minStock: number; category: string; unit: "un" | "kg"; photo?: string | undefined; photoObjectKey?: string | undefined };
 
@@ -14,8 +16,8 @@ export type PromotionEvent = { event_id: string; sequence: string; entity_id: st
 export type CartItem = { productId: string; qty: number };
 export type Payment = "Dinheiro" | "Cartão" | "Pix" | "Fiado";
 export type AppSettings = { companyName: string; companyCnpj?: string | undefined; companyPhone?: string | undefined; companyStreet?: string | undefined; companyNumber?: string | undefined; companyCep?: string | undefined; companyComplement?: string | undefined; companyNeighborhood?: string | undefined; companyCity?: string | undefined; companyState?: string | undefined; companyLogo?: string | undefined; companyLogoObjectKey?: string | undefined; pixKey?: string | undefined; pixKeyType?: "telefone" | "cpf" | "cnpj" | "email" | "aleatoria" | undefined };
-export type FiadoPayment = { value: number; date: string; method?: "cash" | "card" | "pix" };
-export type Sale = { id: string; date: string; cashSessionId?: string; items: { productId?: string; name: string; price: number; cost?: number | undefined; qty: number; unit?: "un" | "kg" | undefined }[]; total: number; profit?: number; subtotal?: number; discount?: number; discountType?: "R$" | "%"; payment: Payment; received?: number | undefined; customer?: string | undefined; cpf?: string | undefined; seller?: string | undefined; sellerUsername?: string | undefined; paid?: boolean; paidAt?: string | undefined; payments?: FiadoPayment[] | undefined; hiddenFromFiado?: boolean };
+export type FiadoPayment = { value: number; date: string; method?: "cash" | "card" | "pix"; idempotencyKey?: string; syncStatus?: "pending" | "synced" };
+export type Sale = { id: string; syncStatus?: "pending" | "synced"; date: string; cashSessionId?: string; items: { productId?: string; name: string; price: number; cost?: number | undefined; qty: number; unit?: "un" | "kg" | undefined }[]; total: number; profit?: number; subtotal?: number; discount?: number; discountType?: "R$" | "%"; payment: Payment; received?: number | undefined; customer?: string | undefined; cpf?: string | undefined; seller?: string | undefined; sellerUsername?: string | undefined; paid?: boolean; paidAt?: string | undefined; payments?: FiadoPayment[] | undefined; hiddenFromFiado?: boolean };
 export type ReceivingItem = { productId: string; name: string; code?: string | undefined; barcodes?: string[] | undefined; expected: number; received?: number | undefined; expiry?: string | undefined; unit: "un" | "kg" };
 export type Supplier = { name: string; cnpj?: string | undefined };
 export type BusinessContact = { id: string; type: "Fornecedor" | "Cliente"; name: string; document?: string; phone?: string; cep?: string; street?: string; number?: string; neighborhood?: string; city?: string; state?: string };
@@ -64,6 +66,8 @@ const KEY = "mobflow:v1";
 const tenantStateKey = (tenantId: string) => `${KEY}:${tenantId}`;
 let activeStateKey = KEY;
 const OWNER_KEY = "mobflow:owner";
+const OFFLINE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const offlineCacheTimestampKey = (tenantId: string) => `mobflow:last-sync:${tenantId}`;
 const OUTBOX_BACKUP_KEY = "mobflow:sync-outbox-backup";
 const uid = () => Math.random().toString(36).slice(2, 10);
 const currentOperator = () => typeof window !== "undefined" ? sessionStorage.getItem("mobflow-username")?.trim() || undefined : undefined;
@@ -102,7 +106,7 @@ let persistRequested = false;
 let persistWorker: Promise<void> | null = null;
 let stopRealtimeSubscription: (() => void) | null = null;
 let syncFallbackInFlight = false;
-let syncInFlight: Promise<{ sent: number; failed: number; pending: number; applied: number; cursor: string; hasMore: boolean; reconciliationRequired?: boolean; reconciliationReason?: string }> | null = null;
+let syncInFlight: Promise<{ sent: number; failed: number; pending: number; applied: number; cursor: string; hasMore: boolean; lastError?: string; reconciliationRequired?: boolean; reconciliationReason?: string }> | null = null;
 let syncRefreshPending = false;
 let refreshAfterPersist = false;
 let syncWakeListenersInstalled = false;
@@ -112,7 +116,18 @@ let realtimeCatchupTimer: ReturnType<typeof setInterval> | null = null;
 let realtimeRevision = 0;
 const listeners = new Set<() => void>();
 const syncOutbox = new SyncOutbox();
+let outboxFlushInFlight: Promise<Awaited<ReturnType<typeof flushSyncOutbox>>> | null = null;
 let lastDomainCommandPromise: Promise<void> | null = null;
+
+function flushDesktopOutbox(tenantId: string) {
+  if (outboxFlushInFlight) return outboxFlushInFlight;
+  const running = flushSyncOutbox(syncOutbox, tenantId);
+  const shared = running.finally(() => {
+    if (outboxFlushInFlight === shared) outboxFlushInFlight = null;
+  });
+  outboxFlushInFlight = shared;
+  return shared;
+}
 // Keep the command cutover fail-closed until the Neon snapshot bootstrap has relational projections.
 const incrementalSyncEnabled = () =>
   import.meta.env["VITE_MOBFLOW_INCREMENTAL_SYNC"] === "true" &&
@@ -459,6 +474,195 @@ async function callMobFlowApi(path: string, init: RequestInit = {}) {
   return { response, body };
 
 }
+function isDesktopRuntime() {
+  return typeof window !== "undefined" &&
+    typeof (window as Window & { mobflowDesktop?: unknown }).mobflowDesktop !== "undefined";
+}
+
+function isDesktopOffline() {
+  return isDesktopRuntime() && typeof sessionStorage !== "undefined" && sessionStorage.getItem("mobflow-desktop-offline") === "1";
+}
+function isDesktopTransportUnavailable(response?: Response): boolean {
+  return !response || response.headers.get("x-mobflow-local-proxy-error") === "1";
+}
+
+/**
+ * Downloads a consistent, complete Neon catalog snapshot into a new IndexedDB
+ * generation. The previously committed catalog remains readable if any page
+ * or the final snapshot verification fails.
+ */
+async function refreshDesktopOfflineCatalog(accountId: string): Promise<Product[]> {
+  async function* pages(): AsyncGenerator<Product[]> {
+    let snapshotAt: string | null = null;
+    let cursor: string | null = null;
+    let cursorName: string | null = null;
+    let expectedTotal: number | null = null;
+    let downloadedTotal = 0;
+
+    for (let page = 0; page < 2000; page += 1) {
+      const params = new URLSearchParams({ limit: "500", active: "all", snapshot: snapshotAt ?? "begin" });
+      if (cursor && cursorName !== null) {
+        params.set("cursor", cursor);
+        params.set("cursorName", cursorName);
+      }
+      const result = await callMobFlowApi("/api/mobflow/products?" + params.toString(), { cache: "no-store" });
+      if (!result.response.ok || result.body.ok !== true || !Array.isArray(result.body.products) ||
+          typeof result.body.snapshotAt !== "string") {
+        throw new Error(String(result.body.error ?? "Não foi possível baixar uma página do catálogo completo."));
+      }
+      snapshotAt = result.body.snapshotAt;
+      if (expectedTotal === null) {
+        const total = Number(result.body.total);
+        if (!Number.isSafeInteger(total) || total < 0) throw new Error("O Neon não confirmou a quantidade total de produtos.");
+        expectedTotal = total;
+        if (total === 0) throw new Error("A empresa ainda não possui produtos para preparar o catálogo offline.");
+      }
+
+      const rawProducts = result.body.products as Array<Record<string, unknown>>;
+      const mapped: Product[] = rawProducts.map((raw) => ({
+        id: String(raw.id ?? ""),
+        version: Number(raw.version ?? 1),
+        code: String(raw.code ?? ""),
+        barcodes: Array.isArray(raw.barcodes) ? raw.barcodes.map(String) : [],
+        ref: typeof raw.ref === "string" ? raw.ref : undefined,
+        name: String(raw.name ?? ""),
+        price: Number(raw.price ?? 0),
+        cost: Number(raw.cost ?? 0),
+        stock: Number(raw.stock ?? 0),
+        minStock: Number(raw.minStock ?? 0),
+        category: String(raw.category ?? ""),
+        unit: normalizeProductUnit(raw.unit),
+        active: raw.active !== false,
+        photoObjectKey: typeof raw.photoObjectKey === "string" ? raw.photoObjectKey : undefined,
+      }));
+      if (mapped.some((product) => !product.id || !product.name.trim() ||
+          !Number.isFinite(product.price) || !Number.isFinite(product.stock))) {
+        throw new Error("O catálogo retornou um produto incompleto; a cópia anterior foi preservada.");
+      }
+
+      downloadedTotal += mapped.length;
+      const hasMore = result.body.hasMore === true;
+      const nextCursor = typeof result.body.nextCursor === "string" ? result.body.nextCursor : null;
+      if (hasMore && (!nextCursor || !mapped.length)) throw new Error("A paginação do catálogo retornou um cursor inválido.");
+      if (!hasMore) {
+        if (downloadedTotal !== expectedTotal) throw new Error("A quantidade de produtos baixados não confere com a fotografia do Neon.");
+        const verifyParams = new URLSearchParams({ limit: "1", active: "all", snapshot: snapshotAt, verify: "true" });
+        const verification = await callMobFlowApi("/api/mobflow/products?" + verifyParams.toString(), { cache: "no-store" });
+        const verifiedTotal = Number(verification.body.verifiedTotal);
+        if (!verification.response.ok || verification.body.ok !== true ||
+            !Number.isSafeInteger(verifiedTotal) || verifiedTotal !== expectedTotal) {
+          throw new Error("A conferência do catálogo no Neon não bateu com a quantidade baixada.");
+        }
+      }
+
+      yield mapped;
+      if (!hasMore) return;
+      cursor = nextCursor;
+      cursorName = String(rawProducts[rawProducts.length - 1]?.name ?? "");
+      if (!cursorName) throw new Error("Não foi possível continuar a paginação do catálogo.");
+    }
+    throw new Error("O catálogo excedeu o limite seguro de páginas; a cópia anterior foi preservada.");
+  }
+
+  await replaceOfflineCatalog(accountId, pages());
+  const cached = await readOfflineCatalog(accountId);
+  if (!cached.hasCatalog || cached.products.length === 0) {
+    throw new Error("O catálogo completo não foi confirmado no armazenamento local.");
+  }
+  void refreshOfflineProductSearchIndex(accountId).catch((error) =>
+    console.warn("[MobFlow Offline Search] O índice não foi revalidado após baixar o catálogo:", error)
+  );
+  return cached.products.map((product) => ({
+    ...product,
+    unit: normalizeProductUnit(product.unit),
+    photo: product.photoObjectKey ? "/api/mobflow/product-photo?productId=" + encodeURIComponent(product.id) : undefined,
+  })) as Product[];
+}
+
+export function isOfflineMode() {
+  if (typeof window === "undefined") return false;
+  return sessionStorage.getItem("mobflow-desktop-offline") === "1" ||
+    (isDesktopRuntime() && !cloudReady);
+}
+
+/** Validate the tenant snapshot and product cache before allowing cold offline startup. */
+export async function verifyDesktopOfflinePreparation(accountId: string) {
+  if (!isDesktopRuntime() || !accountId || localStorage.getItem(OWNER_KEY) !== accountId) {
+    throw new Error("Não foi possível validar a empresa autorizada para o modo offline.");
+  }
+  const raw = localStorage.getItem(tenantStateKey(accountId));
+  if (!raw) throw new Error("Os dados da empresa ainda não foram armazenados neste computador.");
+  let cached: Partial<State>;
+  try { cached = JSON.parse(raw) as Partial<State>; }
+  catch { throw new Error("A cópia local da empresa está inválida. Conecte-se e prepare novamente."); }
+  const catalog = await getOfflineCatalogStatus(accountId).catch(() => ({ count: 0, syncedAt: null, hasCatalog: false }));
+  const requiredArrays: Array<keyof State> = [
+    "sales", "cashSessions", "cashMovements", "stockMovements", "stockAdjustments",
+    "stockWriteoffs", "stockTransfers", "contacts", "conferences", "receiving",
+    "manualExpiries", "promotions", "suppliers",
+  ];
+  if (!catalog.hasCatalog || catalog.count <= 0 ||
+      requiredArrays.some((key) => !Array.isArray(cached[key])) ||
+      !cached.settings || typeof cached.settings.companyName !== "string" ||
+      !cached.settings.companyName.trim() || typeof cached.settings.pixKey !== "string" ||
+      !cached.settings.pixKey.trim()) {
+    throw new Error("Ainda faltam dados essenciais da empresa, do catálogo, do caixa, da chave Pix ou das Operações para liberar o modo offline.");
+  }
+  const syncedAt = Date.parse(localStorage.getItem(offlineCacheTimestampKey(accountId)) ?? "");
+  if (!Number.isFinite(syncedAt)) {
+    throw new Error("Não foi possível confirmar uma preparação local recente. Conecte-se e tente novamente.");
+  }
+  if (syncedAt > Date.now() + 60_000) {
+    throw new Error("A data da cópia local está no futuro. Conecte-se e prepare novamente.");
+  }
+  if (Date.now() - syncedAt > OFFLINE_CACHE_TTL_MS) {
+    throw new Error("A cópia local está desatualizada há mais de 7 dias. Conecte-se e atualize os dados antes de usar o modo offline.");
+  }
+  return { products: catalog.count, syncedAt };
+}
+
+/** Load only the previously verified tenant cache; never falls back to another company. */
+export async function hydrateStoreOffline(accountId: string) {
+  if (!isDesktopRuntime() || !accountId || localStorage.getItem(OWNER_KEY) !== accountId) {
+    throw new Error("Não existe uma cópia local autorizada para esta empresa neste computador.");
+  }
+  await verifyDesktopOfflinePreparation(accountId);
+  const raw = localStorage.getItem(tenantStateKey(accountId));
+  if (!raw) throw new Error("Esta empresa ainda não possui dados salvos para uso offline.");
+  let cached: State;
+  try { cached = JSON.parse(raw) as State; }
+  catch { throw new Error("A cópia local da empresa está inválida."); }
+
+  stopRealtimeSubscription?.();
+  stopRealtimeSubscription = null;
+  realtimeOwnerId = null;
+  cloudReady = false;
+  cloudAccountId = null;
+  activeStateKey = tenantStateKey(accountId);
+  loaded = true;
+  state = { ...emptyState(), ...cached };
+  const catalog = await readOfflineCatalog(accountId);
+  if (!catalog.hasCatalog || !catalog.products.length) {
+    throw new Error("O catálogo local desta empresa não está disponível.");
+  }
+  state.products = catalog.products.map((product) => ({
+    ...product,
+    unit: normalizeProductUnit(product.unit),
+    photo: product.photoObjectKey ? "/api/mobflow/product-photo?productId=" + encodeURIComponent(product.id) : undefined,
+  })) as Product[];
+  normalizeState();
+  persistLocalState();
+  sessionStorage.setItem("mobflow-desktop-offline", "1");
+  window.dispatchEvent(new Event("mobflow-offline-state-changed"));
+  listeners.forEach((listener) => listener());
+  return {
+    products: state.products.length,
+    sales: state.sales.length,
+    pending: await syncOutbox.pendingCount(accountId),
+    failed: await syncOutbox.failedCount(accountId),
+  };
+}
+
 async function loadPrivateData(contactIds: string[] = []) {
   const settingsResult = await callMobFlowApi("/api/mobflow/private-data?kind=settings");
   if (!settingsResult.response.ok || settingsResult.body.ok !== true) throw new Error("Não foi possível recuperar as configurações privadas.");
@@ -517,7 +721,7 @@ async function restoreOutboxBackup(tenantId: string) {
   writeOutboxBackup(remaining);
 }
 
-function enqueueDomainCommand(domain: "sales" | "cash" | "stock", payload: Record<string, unknown>, options?: { requireOnline?: boolean | undefined }): boolean {
+function enqueueDomainCommand(domain: "sales" | "cash" | "stock" | "receivables", payload: Record<string, unknown>, options?: { requireOnline?: boolean | undefined }): boolean {
   if (typeof window === "undefined") return false;
   if (options?.requireOnline) {
     const tenantId = cloudAccountId ?? localStorage.getItem(OWNER_KEY);
@@ -552,6 +756,62 @@ function enqueueDomainCommand(domain: "sales" | "cash" | "stock", payload: Recor
       return false;
     }
   }
+  if (isDesktopRuntime()) {
+    const tenantId = localStorage.getItem(OWNER_KEY);
+    if (!tenantId) return false;
+    try {
+      const idempotencyKey = typeof payload["idempotencyKey"] === "string" ? String(payload["idempotencyKey"]) : crypto.randomUUID();
+      const stablePayload = { ...payload, idempotencyKey };
+      const command = createSyncCommand({ tenantId, domain, payload: stablePayload, idempotencyKey });
+      lastDomainCommandPromise = (async () => {
+        let sessionResponse: Response | undefined;
+        try {
+          const session = await callMobFlowApi("/api/mobflow/session-context", { cache: "no-store" });
+          sessionResponse = session.response;
+          if (isDesktopTransportUnavailable(session.response)) throw new TypeError("Neon indisponível");
+          if (!session.response.ok || session.body.ok !== true || typeof session.body.accountId !== "string" || session.body.accountId !== tenantId) {
+            throw new Error(String(session.body.error ?? "A sessão autenticada da empresa não foi confirmada pelo Neon."));
+          }
+          cloudReady = true;
+          cloudAccountId = tenantId;
+          sessionStorage.removeItem("mobflow-desktop-offline");
+          window.dispatchEvent(new Event("mobflow-offline-state-changed"));
+          const result = await callMobFlowApi(command.endpoint, { method: "POST", body: JSON.stringify(stablePayload), cache: "no-store" });
+          if (isDesktopTransportUnavailable(result.response)) throw new TypeError("Conexão com Neon interrompida");
+          if (!result.response.ok || result.body.ok !== true) {
+            throw new Error(String(result.body.error ?? result.body.message ?? `Neon rejeitou a operação (HTTP ${result.response.status}).`));
+          }
+          void syncNow().catch((error) => console.warn("[MobFlow Sync] Cursor pull deferred after committed command:", error));
+          if (domain === "sales") {
+            const saleId = String(stablePayload["saleId"] ?? "");
+            if (saleId) set({ sales: state.sales.map((sale) => sale.id === saleId ? { ...sale, syncStatus: "synced" } : sale) }, { persist: false });
+          }
+          if (domain === "receivables") {
+            const saleId = String(stablePayload["saleId"] ?? "");
+            if (saleId) set({ sales: state.sales.map((sale) => sale.id === saleId
+              ? { ...sale, payments: (sale.payments ?? []).map((payment) => payment.idempotencyKey === idempotencyKey ? { ...payment, syncStatus: "synced" } : payment) }
+              : sale) }, { persist: false });
+          }
+          return;
+        } catch (error) {
+          const transportFailure = error instanceof TypeError || (sessionResponse ? isDesktopTransportUnavailable(sessionResponse) : true);
+          if (!transportFailure) throw error;
+        }
+        const backup = readOutboxBackup().filter((item) => item.id !== command.id);
+        if (!writeOutboxBackup([...backup, command])) throw new Error("Não foi possível guardar a operação localmente.");
+        await syncOutbox.enqueue(command);
+        writeOutboxBackup(readOutboxBackup().filter((item) => item.id !== command.id));
+        sessionStorage.setItem("mobflow-desktop-offline", "1");
+        window.dispatchEvent(new Event("mobflow-offline-state-changed"));
+      })();
+      void lastDomainCommandPromise.catch((error) => console.error("[MobFlow Transaction] Operação não confirmada:", error));
+      return true;
+    } catch (error) {
+      console.error("[MobFlow Transaction] Não foi possível preparar a operação:", error);
+      return false;
+    }
+  }
+
   // Until incremental events are approved, critical operations go straight to
   // their transactional Neon endpoints. They are never treated as completed
   // merely because they were placed in the local outbox.
@@ -1041,6 +1301,41 @@ function startRealtime(accountId: string) {
 }
 
 
+export async function resumeOnlineSync() {
+  return probeDesktopCloudConnectivity();
+}
+
+/** Connectivity is determined by the authenticated Neon session, not navigator.onLine. */
+export async function probeDesktopCloudConnectivity(): Promise<boolean> {
+  if (!isDesktopRuntime()) return false;
+  const wasOffline = sessionStorage.getItem("mobflow-desktop-offline") === "1" || !cloudReady;
+  try {
+    const context = await callMobFlowApi("/api/mobflow/session-context", { cache: "no-store" });
+    if (!context.response.ok || context.body.ok !== true || typeof context.body.accountId !== "string") {
+      throw new Error(String(context.body.error ?? "A sessão online da empresa não foi confirmada."));
+    }
+    const accountId = context.body.accountId;
+    await restoreOutboxBackup(accountId);
+    if (!cloudReady || cloudAccountId !== accountId) await hydrateStore();
+    if (!cloudReady || cloudAccountId !== accountId) {
+      throw new Error("A sessão foi validada, mas os dados da empresa ainda não foram carregados.");
+    }
+    sessionStorage.removeItem("mobflow-desktop-offline");
+    window.dispatchEvent(new Event("mobflow-offline-state-changed"));
+    if (wasOffline) {
+      void syncNow({ retryFailed: true }).catch((error) =>
+        console.warn("[MobFlow Desktop] Fila local aguardando sincronização:", error)
+      );
+    }
+    return true;
+  } catch (error) {
+    sessionStorage.setItem("mobflow-desktop-offline", "1");
+    window.dispatchEvent(new Event("mobflow-offline-state-changed"));
+    console.warn("[MobFlow Desktop] Verificação de conexão com Neon falhou:", error);
+    return false;
+  }
+}
+
 export async function hydrateStore(preserveCurrentState = false) {
   if (hydrating) return hydrating;
   hydrating = (async () => {
@@ -1149,8 +1444,26 @@ export async function hydrateStore(preserveCurrentState = false) {
         persistLocalState();
         listeners.forEach((listener) => listener());
       } catch (error) {
-        // Private settings/contacts are secondary; core relational data is already loaded.
+        // Private settings/contacts are secondary on the web; desktop preparation
+        // must not be marked complete unless the full tenant settings are available.
         console.error("[MobFlow Hydration] Private company data could not be loaded:", error);
+        if (isDesktopRuntime()) throw new Error("Não foi possível baixar as configurações e os dados privados da empresa.");
+      }
+
+      if (isDesktopRuntime()) {
+        const products = await refreshDesktopOfflineCatalog(accountId);
+        state = { ...state, products };
+        normalizeState();
+        persistLocalState();
+        listeners.forEach((listener) => listener());
+      }
+
+      if (isDesktopRuntime()) {
+        try {
+          localStorage.setItem(offlineCacheTimestampKey(accountId), new Date().toISOString());
+        } catch {
+          throw new Error("Não foi possível registrar a data da preparação offline.");
+        }
       }
 
       cloudAccountId = accountId;
@@ -1248,7 +1561,40 @@ function scheduleStatePersist() {
   });
 }
 
+function persistDesktopCatalogDelta(previous: Product[], next: Product[]) {
+  if (!isDesktopRuntime() || previous === next || typeof localStorage === "undefined") return;
+  const tenantId = cloudAccountId ?? localStorage.getItem(OWNER_KEY);
+  if (!tenantId) return;
+  const before = new Map(previous.map((product) => [product.id, product]));
+  const after = new Map(next.map((product) => [product.id, product]));
+  const changed = [...after.values()].filter((product) => before.get(product.id) !== product);
+  const removed = [...before.keys()].filter((id) => !after.has(id));
+  const searchDeltas = [
+    ...changed.map((product) => {
+      const previous = before.get(product.id);
+      return { ...(previous ? { previous } : {}), next: product };
+    }),
+    ...removed.map((id) => ({ previous: before.get(id)! })),
+  ];
+  if (changed.length) {
+    void upsertOfflineCatalogProducts(tenantId, changed).catch((error) =>
+      console.warn("[MobFlow Catalog] Não foi possível persistir as alterações locais do catálogo:", error)
+    );
+  }
+  for (const id of removed) {
+    void removeOfflineCatalogProduct(tenantId, id).catch((error) =>
+      console.warn("[MobFlow Catalog] Não foi possível remover um produto do cache local:", error)
+    );
+  }
+  if (searchDeltas.length) {
+    void syncOfflineProductSearchDelta(tenantId, searchDeltas).catch((error) =>
+      console.warn("[MobFlow Offline Search] Não foi possível atualizar o índice local:", error)
+    );
+  }
+}
+
 function set(next: Partial<State>, options: { persist?: boolean } = {}) {
+  if (next.products) persistDesktopCatalogDelta(state.products ?? [], next.products);
   state = { ...state, ...next };
   if (next.stockMovements) {
     state.stockMovements = [...next.stockMovements]
@@ -1280,6 +1626,7 @@ export async function applyIncrementalEvents(events: import("@/lib/sync-outbox")
     }
     return contact;
   }))).filter((contact): contact is BusinessContact => contact !== null);
+  const previousProducts = state.products ?? [];
   const next = applySyncEventsToState(state, events);
   const hasWriteoffSnapshot = events.some((event) => event.category === "stock" && event.entity_type === "stock_writeoff" && event.payload?.["snapshotAvailable"] === true);
   const hasTransferSnapshot = events.some((event) => event.category === "stock" && event.entity_type === "stock_transfer" && event.payload?.["snapshotAvailable"] === true);
@@ -1320,6 +1667,7 @@ export async function applyIncrementalEvents(events: import("@/lib/sync-outbox")
     next.contacts = contacts;
   }
   state = next;
+  if (state.products !== previousProducts) persistDesktopCatalogDelta(previousProducts, state.products ?? []);
   if (events.some((event) => event.category === "settings" && event.entity_type === "company_settings")) {
     const privateData = await loadPrivateData([]);
     state = { ...state, settings: { ...state.settings, ...privateData.settings } };
@@ -1405,13 +1753,39 @@ async function performSyncNow(options: { retryFailed?: boolean } = {}) {
       try { tenantId = localStorage.getItem(OWNER_KEY); } catch {}
     }
     if (!tenantId) return { sent: 0, failed: 0, pending: 0, applied: 0, cursor: "0", hasMore: false };
+    if (isDesktopRuntime() && (!cloudReady || cloudAccountId !== tenantId)) await hydrateStore();
+    if (isDesktopRuntime() && (!cloudReady || cloudAccountId !== tenantId)) {
+      throw new Error("A sessão online da empresa ainda não foi restabelecida. Os comandos continuam guardados localmente.");
+    }
     await restoreOutboxBackup(tenantId);
+    if (options.retryFailed && outboxFlushInFlight) await outboxFlushInFlight.catch(() => undefined);
+    if (options.retryFailed) await syncOutbox.retryFailed(tenantId);
+
+    let sent = 0;
+    let lastError: string | undefined;
+    if (isDesktopRuntime() && cloudReady && cloudAccountId === tenantId) {
+      const pushed = await flushDesktopOutbox(tenantId);
+      sent = pushed.sent;
+      lastError = pushed.lastError;
+      if (sent > 0) await refreshFromCloud(tenantId, true);
+    }
     const [failed, pending, cursor] = await Promise.all([
       syncOutbox.failedCount(tenantId),
       syncOutbox.pendingCount(tenantId),
       syncOutbox.getCursor(tenantId),
     ]);
-    return { sent: 0, failed, pending, applied: 0, cursor, hasMore: false };
+    if (isDesktopRuntime()) {
+      if (cloudReady && cloudAccountId === tenantId) {
+        sessionStorage.removeItem("mobflow-desktop-offline");
+        if (pending === 0 && failed === 0) {
+          try { localStorage.setItem(offlineCacheTimestampKey(tenantId), new Date().toISOString()); } catch {}
+        }
+      } else {
+        sessionStorage.setItem("mobflow-desktop-offline", "1");
+      }
+      window.dispatchEvent(new Event("mobflow-offline-state-changed"));
+    }
+    return { sent, failed, pending, applied: 0, cursor, hasMore: false, ...(lastError ? { lastError } : {}) };
   }
 
   // O botão manual também pode ser acionado antes da hidratação inicial do app.
@@ -1487,6 +1861,8 @@ export function cacheImportedProducts(importedProducts: Product[]): void {
 }
 
 const serverState = state;
+export function getStoreState(): State { return state; }
+
 export function useStore<T>(sel: (s: State) => T): T {
   return useSyncExternalStore(
     (l) => { load(); listeners.add(l); l(); return () => listeners.delete(l); },
@@ -1512,6 +1888,7 @@ export const actions = {
     if ((state.cashSessions ?? []).some((session) => session.status === "open" && isCashSessionForOperator(session, operator))) return false;
     const session: CashSession = { id: crypto.randomUUID(), openedAt: new Date().toISOString(), openedBy: operator, operatorUsername: operator, openingAmount: Math.round(openingAmount * 100) / 100, status: "open", note: note.trim() || undefined };
     const queued = enqueueDomainCommand("cash", { action: "open", sessionId: session.id, openingAmount: session.openingAmount, note: session.note ?? "", idempotencyKey: crypto.randomUUID() });
+    if (isDesktopOffline() && !queued) return false;
     set({ cashSessions: [session, ...(state.cashSessions ?? [])] }, { persist: !queued });
     return session.id;
   },
@@ -1521,6 +1898,7 @@ export const actions = {
     if (!session || !Number.isFinite(amount) || amount <= 0 || !reason.trim()) return false;
     const movement: CashMovement = { id: crypto.randomUUID(), sessionId: session.id, type, amount: Math.round(amount * 100) / 100, reason: reason.trim(), operator, date: new Date().toISOString() };
     const queued = enqueueDomainCommand("cash", { action: "movement", sessionId: session.id, amount: movement.amount, movementType: type === "reforco" ? "addition" : "withdrawal", reason: movement.reason, idempotencyKey: movement.id });
+    if (isDesktopOffline() && !queued) return false;
     set({ cashMovements: [movement, ...(state.cashMovements ?? [])] }, { persist: !queued });
     return movement.id;
   },
@@ -1536,6 +1914,7 @@ export const actions = {
     const expectedCash = Math.round((session.openingAmount + cashSales - withdrawals + additions) * 100) / 100;
     const counted = Math.round(countedCash * 100) / 100;
     const queued = enqueueDomainCommand("cash", { action: "close", sessionId: session.id, countedAmount: counted, note: note.trim(), idempotencyKey: crypto.randomUUID() });
+    if (isDesktopOffline() && !queued) return false;
     set({ cashSessions: (state.cashSessions ?? []).map((item) => item.id === session.id ? { ...item, status: "closed", closedAt: new Date().toISOString(), closedBy: operator, countedCash: counted, expectedCash, difference: Math.round((counted - expectedCash) * 100) / 100, note: [item.note, note.trim()].filter(Boolean).join(" · ") || undefined } : item) }, { persist: !queued });
     return { expectedCash, countedCash: counted, difference: Math.round((counted - expectedCash) * 100) / 100 };
   },
@@ -1619,10 +1998,23 @@ export const actions = {
       customerName: customer || undefined, customerDocument: cpf || undefined,
       items: checkoutCart.map((item) => ({ productId: item.productId, quantity: item.qty })),
     });
-
-    if (!queued && typeof window === "undefined") {
-      // Server-side/local fallback only. A browser checkout must never record a
-      // sale locally when its command was not durably prepared for synchronization.
+    if (isDesktopRuntime() && !queued) return null;
+    if (queued && lastDomainCommandPromise && isDesktopRuntime()) {
+      lastDomainCommandPromise = lastDomainCommandPromise.then(() => {
+        const unchanged = state.cart.length === checkoutCart.length &&
+          checkoutCart.every((item) => state.cart.some((current) => current.productId === item.productId && current.qty === item.qty));
+        if (!unchanged) return;
+        const finalizedSale: Sale = { ...sale, syncStatus: isDesktopOffline() ? "pending" : "synced" };
+        set({ products, cart: [], sales: [finalizedSale, ...state.sales.filter((item) => item.id !== sale.id)],
+          stockMovements: [...stockMovements, ...(state.stockMovements ?? [])] }, { persist: false });
+      });
+    } else if (queued && lastDomainCommandPromise) {
+      lastDomainCommandPromise = lastDomainCommandPromise.then(() => {
+        const unchanged = state.cart.length === checkoutCart.length &&
+          checkoutCart.every((item) => state.cart.some((current) => current.productId === item.productId && current.qty === item.qty));
+        if (unchanged) set({ cart: [] }, { persist: false });
+      });
+    } else if (!queued && typeof window === "undefined") {
       set({ products, cart: [], sales: [sale, ...state.sales], stockMovements: [...stockMovements, ...(state.stockMovements ?? [])] }, { persist: true });
     } else if (!queued) {
       lastDomainCommandPromise = Promise.reject(new Error("A venda não foi preparada para sincronização. O carrinho foi mantido; atualize a sessão e tente novamente."));
@@ -1637,6 +2029,23 @@ export const actions = {
     if (amount <= 0) return false;
     const paidBefore = (sale.payments ?? []).reduce((sum, payment) => sum + payment.value, 0);
     const idempotencyKey = crypto.randomUUID();
+    if (isDesktopRuntime()) {
+      const queued = enqueueDomainCommand("receivables", { saleId: id, amount, paymentMethod: method, idempotencyKey });
+      if (!queued) throw new Error("Não foi possível preparar o recebimento. Nenhuma alteração foi aplicada.");
+      // The payment becomes visible only after Neon confirms it or the durable
+      // offline outbox confirms that it safely owns the pending command.
+      await confirmLastDomainCommand();
+      const date = new Date().toISOString();
+      const payments = [...(sale.payments ?? []), {
+        value: amount, date, method, idempotencyKey,
+        syncStatus: isDesktopOffline() ? "pending" as const : "synced" as const,
+      }];
+      const paidAfter = payments.reduce((sum, payment) => sum + payment.value, 0);
+      set({ sales: state.sales.map((item) => item.id === id
+        ? { ...item, payments, paid: paidAfter >= item.total - 0.005, paidAt: paidAfter >= item.total - 0.005 ? date : undefined }
+        : item) });
+      return true;
+    }
     try {
       const result = await callMobFlowApi("/api/mobflow/receivables", {
         method: "POST",
@@ -1853,7 +2262,8 @@ export const actions = {
       operationId: id, operationType: "adjustment", reason,
       items: items.map((item) => ({ productId: item.productId, mode: item.mode === "definir" ? "set" : "add", quantity: item.quantity })),
     }, { requireOnline: input.requireOnline });
-    if (!queued || incrementalSyncEnabled()) {
+    if (isDesktopRuntime() && !queued) return false;
+    if (!queued || incrementalSyncEnabled() || isDesktopRuntime()) {
       set({ products: updatedProducts, stockAdjustments: [adjustment, ...(state.stockAdjustments ?? [])], stockMovements: [...stockMovements, ...(state.stockMovements ?? [])] }, { persist: !queued });
     }
     // With incremental sync disabled, enqueueDomainCommand commits through Neon and
@@ -1885,6 +2295,29 @@ export const actions = {
       operator: typeof window !== "undefined" ? sessionStorage.getItem("mobflow-username")?.trim() || undefined : undefined,
       items,
     };
+    if (isDesktopRuntime()) {
+      const idempotencyKey = crypto.randomUUID();
+      const queued = enqueueDomainCommand("stock", {
+        operationId: entry.id, idempotencyKey, operationType: "writeoff",
+        reason, costMode: input.costMode, donationDestination: entry.donationDestination,
+        number: entry.number, items: items.map((item) => ({ productId: item.productId, quantity: item.quantity })),
+      }, { requireOnline: input.requireOnline });
+      if (!queued) return false;
+      await confirmLastDomainCommand();
+      const products = state.products.map((product) => {
+        const item = items.find((candidate) => candidate.productId === product.id);
+        return item ? { ...product, stock: item.newStock } : product;
+      });
+      const movements = items.map((item) => movementEntry({
+        id: `${entry.id}:${item.productId}`, operationId: entry.id, date: entry.date, type: "Baixa",
+        productId: item.productId, productCode: item.code, productName: item.name, unit: item.unit,
+        quantity: item.quantity, totalValue: item.totalCost, stockBefore: item.previousStock,
+        stockAfter: item.newStock, delta: item.newStock - item.previousStock,
+        details: `${entry.number} · ${entry.reason}`,
+      }));
+      set({ products, stockWriteoffs: [entry, ...(state.stockWriteoffs ?? [])], stockMovements: [...movements, ...(state.stockMovements ?? [])] }, { persist: false });
+      return entry;
+    }
     let responseReceived = false;
     try {
       const result = await callMobFlowApi("/api/mobflow/stock", {
@@ -1937,6 +2370,34 @@ export const actions = {
       destinationCity: input.destinationCity?.trim() || undefined, destinationState: input.destinationState?.trim() || undefined,
       costMode: input.costMode, operator: currentOperator(), items,
     };
+    if (isDesktopRuntime()) {
+      const idempotencyKey = crypto.randomUUID();
+      const queued = enqueueDomainCommand("stock", {
+        operationId: entry.id, idempotencyKey, operationType: "transfer",
+        reason: entry.reason, number: entry.number, costMode: input.costMode,
+        destinationName: entry.destinationName, destinationDocument: entry.destinationDocument,
+        destinationPhone: entry.destinationPhone, destinationStreet: entry.destinationStreet,
+        destinationNumber: entry.destinationNumber, destinationCep: entry.destinationCep,
+        destinationNeighborhood: entry.destinationNeighborhood, destinationCity: entry.destinationCity,
+        destinationState: entry.destinationState,
+        items: items.map((item) => ({ productId: item.productId, quantity: item.quantity })),
+      }, { requireOnline: input.requireOnline });
+      if (!queued) return false;
+      await confirmLastDomainCommand();
+      const products = state.products.map((product) => {
+        const item = items.find((candidate) => candidate.productId === product.id);
+        return item ? { ...product, stock: item.newStock } : product;
+      });
+      const movements = items.map((item) => movementEntry({
+        id: `${entry.id}:${item.productId}`, operationId: entry.id, date: entry.date, type: "Transferência",
+        productId: item.productId, productCode: item.code, productName: item.name, unit: item.unit,
+        quantity: item.quantity, totalValue: item.totalCost, stockBefore: item.previousStock,
+        stockAfter: item.newStock, delta: item.newStock - item.previousStock,
+        details: `${entry.number} · Destino: ${entry.destinationName}`,
+      }));
+      set({ products, stockTransfers: [entry, ...(state.stockTransfers ?? [])], stockMovements: [...movements, ...(state.stockMovements ?? [])] }, { persist: false });
+      return entry;
+    }
     try {
       const result = await callMobFlowApi("/api/mobflow/stock", {
         method: "POST",

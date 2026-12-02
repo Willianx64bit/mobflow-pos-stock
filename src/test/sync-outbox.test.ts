@@ -30,6 +30,7 @@ function response(body: unknown, status = 200) {
 }
 
 describe("MobFlow durable incremental outbox contract", () => {
+
   it("accepts numeric global and receiving/conference cursors", () => {
     expect(isValidSyncCursor("0")).toBe(true);
     expect(isValidSyncCursor("123456789")).toBe(true);
@@ -51,6 +52,19 @@ describe("MobFlow durable incremental outbox contract", () => {
     expect(command.attempts).toBe(0);
   });
 
+  it("routes receivable payments through their dedicated idempotent endpoint", () => {
+    const command = createSyncCommand({ tenantId: TENANT, domain: "receivables", id: ID, idempotencyKey: ID, payload: { saleId: "sale-1", amount: 12.5, paymentMethod: "pix" } });
+    expect(command.endpoint).toBe("/api/mobflow/receivables");
+    expect(command.payload).toMatchObject({ saleId: "sale-1", amount: 12.5, paymentMethod: "pix", idempotencyKey: ID });
+  });
+
+  it("keeps dependent commands in a deterministic creation order", () => {
+    const first = createSyncCommand({ tenantId: TENANT, domain: "cash", id: ID, idempotencyKey: ID, payload: { action: "open", sessionId: "cash-1" } });
+    const secondId = "b6c47ea1-2abf-4cd6-b614-24e27077bdf6";
+    const second = createSyncCommand({ tenantId: TENANT, domain: "sales", id: secondId, idempotencyKey: secondId, payload: { saleId: "sale-1" } });
+    expect(Date.parse(second.createdAt)).toBeGreaterThan(Date.parse(first.createdAt));
+  });
+
   it("rejects malformed tenant and idempotency identifiers before queueing", () => {
     expect(() => createSyncCommand({ tenantId: "", domain: "cash", id: ID, idempotencyKey: ID, payload: {} })).toThrow();
     expect(() => createSyncCommand({ tenantId: TENANT, domain: "stock", id: ID, idempotencyKey: "not-a-uuid", payload: {} })).toThrow();
@@ -69,6 +83,16 @@ describe("MobFlow durable incremental outbox contract", () => {
     expect(outbox.acknowledge).toHaveBeenCalledWith(ID);
     expect(outbox.markFailed).not.toHaveBeenCalled();
     expect(result).toMatchObject({ sent: 1, failed: 0, pending: 0 });
+  });
+
+  it("does not acknowledge HTTP 200 unless the server explicitly confirms ok", async () => {
+    const command = createSyncCommand({ tenantId: TENANT, domain: "cash", id: ID, idempotencyKey: ID, payload: { action: "open", sessionId: "cash-1" } });
+    const outbox = outboxMock({ listPending: vi.fn().mockResolvedValue([command]), pendingCount: vi.fn().mockResolvedValue(1) });
+    const transport = vi.fn().mockResolvedValue(response({ message: "response without transaction confirmation" }, 200));
+    const result = await flushSyncOutbox(outbox, TENANT, transport);
+    expect(outbox.acknowledge).not.toHaveBeenCalled();
+    expect(outbox.markFailed).toHaveBeenCalledWith(ID, "Falha HTTP 200");
+    expect(result).toMatchObject({ sent: 0, failed: 1, pending: 1 });
   });
 
   it("retains a command after network or retryable server failure", async () => {
@@ -108,6 +132,9 @@ describe("MobFlow durable incremental outbox contract", () => {
     expect(outbox.markFailed).toHaveBeenCalledWith(ID, "Estoque insuficiente.");
     expect(outbox.acknowledge).not.toHaveBeenCalled();
     expect(result.failed).toBe(1);
+    expect(result.lastError).toContain("sales");
+    expect(result.lastError).toContain("HTTP 409");
+    expect(result.lastError).toContain("Estoque insuficiente.");
   });
 
   it("stops the queue after a permanent failure so later dependent commands are not sent", async () => {
@@ -137,7 +164,7 @@ describe("MobFlow durable incremental outbox contract", () => {
     const apply = vi.fn().mockResolvedValue(undefined);
     const result = await pullSyncEvents(outbox, TENANT, apply, transport, 10, "receiving-conference", ["receiving", "conference"]);
     expect(transport).toHaveBeenCalledWith(
-      "/api/mobflow/sync/events?cursor=10&limit=100&categories=receiving%2Cconference",
+      "/api/mobflow/sync/events?cursor=10&limit=100&categories=receiving%2Cconference&deliveryMode=automatic",
       expect.objectContaining({ method: "GET" }),
     );
     expect(outbox.getCursor).toHaveBeenCalledWith(TENANT, "receiving-conference");

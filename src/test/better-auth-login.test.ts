@@ -1,15 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import bcrypt from "bcryptjs";
 
-const { client, connect } = vi.hoisted(() => {
+const { client, connect, authPool, authQuery } = vi.hoisted(() => {
   const query = vi.fn();
   const release = vi.fn();
   const client = { query, release };
-  return { client, connect: vi.fn(async () => client) };
+  const authQuery = vi.fn();
+  const authClient = { query: authQuery, release: vi.fn() };
+  const authPool = { query: authQuery, connect: vi.fn(async () => authClient) };
+  return { client, connect: vi.fn(async () => client), authPool, authQuery };
 });
 
 vi.mock("@/lib/server/neon", () => ({
   getNeonPool: () => ({ connect }),
+}));
+
+vi.mock("@/lib/server/better-auth", () => ({
+  getMobFlowAuthPool: () => authPool,
 }));
 
 vi.mock("@/lib/server/auth-security", () => ({
@@ -58,13 +65,17 @@ describe("MobFlow Better Auth login validation", () => {
     vi.clearAllMocks();
     process.env["MOBFLOW_AUTH_PROVIDER"] = "better-auth";
     passwordHash = await bcrypt.hash("senha-correta", 4);
+    authQuery.mockImplementation(async (sql: string) => {
+      if (sql.includes('SELECT u.email,a.password')) {
+        return { rows: [{ email: "teste.manager@mobflow.test", password: passwordHash }] };
+      }
+      return { rows: [], rowCount: 1 };
+    });
     client.query.mockImplementation(async (sql: string) => {
-      if (sql.includes('SELECT email FROM public."user"')) return { rows: [{ email: "teste.manager@mobflow.test" }] };
       if (sql.includes("mobflow_find_login_profile")) return { rows: [PROFILE] };
       if (sql.includes("FROM public.companies")) return { rows: [{ subscription_status: "active", subscription_expires_at: null }] };
       if (sql.includes("mobflow_is_first_manager_login")) return { rows: [{ first_manager_login: false }] };
       if (sql.includes("FROM public.profiles") && sql.includes("role='pdv'")) return { rows: [] };
-      if (sql.includes("mobflow_get_login_credential")) return { rows: [{ password: passwordHash }] };
       return { rows: [] };
     });
     client.release.mockReset();
@@ -114,7 +125,6 @@ describe("MobFlow Better Auth login validation", () => {
 
   it("validates an active PDV operator with the correct company and operator role", async () => {
     client.query.mockImplementation(async (sql: string) => {
-      if (sql.includes('SELECT email FROM public."user"')) return { rows: [{ email: "teste.manager@mobflow.test" }] };
       if (sql.includes("mobflow_find_login_profile")) {
         return { rows: [{ ...PROFILE, role: "pdv", permissions: ["PDV", "Conferência"] }] };
       }
@@ -142,7 +152,6 @@ describe("MobFlow Better Auth login validation", () => {
 
   it("creates the first manager only when the username and CNPJ are allowlisted", async () => {
     client.query.mockImplementation(async (sql: string) => {
-      if (sql.includes('SELECT email FROM public."user"')) return { rows: [{ email: "teste.manager@mobflow.test" }] };
       if (sql.includes("mobflow_find_login_profile")) return { rows: [] };
       if (sql.includes("FROM public.account_allowlist")) return { rows: [{ "?column?": 1 }] };
       if (sql.includes("FROM public.profiles") && sql.includes("WHERE cnpj")) return { rows: [] };
@@ -154,8 +163,8 @@ describe("MobFlow Better Auth login validation", () => {
 
     expect(response.status).toBe(200);
     expect(body).toMatchObject({ ok: true, firstManagerLogin: true, profile: { role: "manager" } });
-    expect(client.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO public."user"'), expect.any(Array));
-    expect(client.query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO public."account"'), expect.any(Array));
+    expect(authQuery).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO public."user"'), expect.any(Array));
+    expect(authQuery).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO public."account"'), expect.any(Array));
     expect(client.query).toHaveBeenCalledWith(expect.stringContaining("INSERT INTO public.profiles"), expect.any(Array));
   });
 });

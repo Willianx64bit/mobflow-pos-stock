@@ -1,0 +1,3 @@
+TEST-ONLY BUILD REQUEST
+
+Build the Windows EXE from integration/neon-desktop-production for local runtime smoke testing only. The installer must remain an unpromoted test artifact and continue using the existing app-config.cjs host. Do not distribute as the official installer.

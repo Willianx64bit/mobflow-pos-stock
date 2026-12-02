@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import { createHash, randomUUID } from "node:crypto";
 import { DeleteObjectsCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
 import { beginAuthenticatedTransaction, jsonError } from "@/lib/server/mobflow-auth";
+import { createMobFlowCredentialUser, deleteMobFlowCredentialUsers, updateMobFlowCredentialPassword } from "@/lib/server/auth-db";
 import { getNeonPool, releaseTransaction } from "@/lib/server/neon";
 
 const ALLOWED_PERMISSIONS = ["PDV", "Operações", "Conferência", "Validade", "Fiado", "Gerência"];
@@ -68,7 +69,7 @@ function normalizePermissions(value: unknown) {
     .map((permission) => permission === "Conferência" ? "Operações" : String(permission)))];
 }
 
-async function handleUsers(request: Request) {
+export async function handleUsers(request: Request) {
   if (process.env["MOBFLOW_AUTH_PROVIDER"] !== "better-auth") {
     return Response.json({ ok: false, error: "Este fluxo ainda não está ativo neste ambiente." }, { status: 503 });
   }
@@ -110,26 +111,33 @@ async function handleUsers(request: Request) {
 
       const id = randomUUID();
       const passwordHash = await bcrypt.hash(password, 12);
-      const created = await client.query<{ created: boolean }>(
-        `SELECT public.mobflow_create_pdv_user(
-          $1::uuid, $2::uuid, $3::uuid, $4, $5, $6::jsonb, $7, $8
-        ) AS created`,
-        [
-          identity.userId,
-          identity.accountId,
+      let credentialCreated = false;
+      try {
+        await createMobFlowCredentialUser({
           id,
-          username,
-          displayName,
-          JSON.stringify(permissions),
+          name: displayName,
+          email: emailFor(username, identity.accountId),
           passwordHash,
-          emailFor(username, identity.accountId),
-        ],
-      );
-      if (!created.rows[0]?.created) deny("Não foi possível confirmar a criação do usuário.", 500);
-
-      await client.query("COMMIT");
-      transactionOpen = false;
-      return Response.json({ ok: true, userId: id, username });
+        });
+        credentialCreated = true;
+        const created = await client.query<{ created: boolean }>(
+          `SELECT public.mobflow_create_pdv_profile(
+            $1::uuid, $2::uuid, $3::uuid, $4, $5, $6::jsonb
+          ) AS created`,
+          [identity.userId, identity.accountId, id, username, displayName, JSON.stringify(permissions)],
+        );
+        if (!created.rows[0]?.created) deny("Não foi possível confirmar a criação do usuário.", 500);
+        await client.query("COMMIT");
+        transactionOpen = false;
+        return Response.json({ ok: true, userId: id, username });
+      } catch (error) {
+        if (credentialCreated) {
+          await deleteMobFlowCredentialUsers([id]).catch((cleanupError) => {
+            console.error("[MobFlow PDV user auth compensation]", cleanupError instanceof Error ? cleanupError.message : "unknown");
+          });
+        }
+        throw error;
+      }
     }
 
     const managerResult = await client.query<{ cnpj: string }>(
@@ -178,10 +186,9 @@ async function handleUsers(request: Request) {
         [identity.accountId],
       );
       const ids = users.rows.map((user) => user.id);
-      await client.query("DELETE FROM public.account_allowlist WHERE cnpj=$1", [managerCnpj]);
+      await client.query("UPDATE public.account_allowlist SET active=false WHERE cnpj=$1", [managerCnpj]);
       if (ids.length) {
-        await client.query("DELETE FROM public.profiles WHERE id=ANY($1::uuid[])", [ids]);
-        await client.query('DELETE FROM public."user" WHERE id=ANY($1::text[])', [ids]);
+        await client.query("UPDATE public.profiles SET active=false WHERE id=ANY($1::uuid[]) AND account_id=$2 AND role='pdv'", [ids, identity.accountId]);
       }
 
       const verify = await client.query<{ state: Record<string, unknown>; updated_at: string }>(
@@ -216,6 +223,13 @@ async function handleUsers(request: Request) {
 
       await client.query("COMMIT");
       transactionOpen = false;
+      let authCleared = true;
+      try {
+        await deleteMobFlowCredentialUsers(ids);
+      } catch (cleanupError) {
+        authCleared = false;
+        console.error("[MobFlow reset Auth cleanup]", cleanupError instanceof Error ? cleanupError.message : "unknown");
+      }
       try {
         await deleteOperationalR2Objects(identity.accountId);
       } catch (cleanupError) {
@@ -224,6 +238,7 @@ async function handleUsers(request: Request) {
       }
       const updatedAt = verify.rows[0]?.updated_at;
       if (!updatedAt) return deny("A limpeza foi concluída, mas não foi possível confirmar o registro atualizado.", 500);
+      if (!authCleared) return Response.json({ ok: false, deleted: ids.length, cloudCleared: true, error: "Os dados operacionais foram limpos, mas algumas credenciais ainda aguardam remoção no banco de autenticação." }, { status: 503 });
       return Response.json({ ok: true, deleted: ids.length, cloudCleared: true, updatedAt });
     }
 
@@ -239,11 +254,16 @@ async function handleUsers(request: Request) {
           "UPDATE public.account_allowlist SET active=false WHERE username=ANY($1::text[]) AND cnpj=$2",
           [usernames, managerCnpj],
         );
-        await client.query("DELETE FROM public.profiles WHERE id=ANY($1::uuid[])", [ids]);
-        await client.query('DELETE FROM public."user" WHERE id=ANY($1::text[])', [ids]);
+        await client.query("UPDATE public.profiles SET active=false WHERE id=ANY($1::uuid[]) AND account_id=$2 AND role='pdv'", [ids, identity.accountId]);
       }
       await client.query("COMMIT");
       transactionOpen = false;
+      try {
+        await deleteMobFlowCredentialUsers(ids);
+      } catch (cleanupError) {
+        console.error("[MobFlow delete-all Auth cleanup]", cleanupError instanceof Error ? cleanupError.message : "unknown");
+        return Response.json({ ok: false, deleted: ids.length, error: "Os perfis foram desativados, mas algumas credenciais ainda aguardam remoção." }, { status: 503 });
+      }
       return Response.json({ ok: true, deleted: ids.length });
     }
 
@@ -276,6 +296,12 @@ async function handleUsers(request: Request) {
       if (!removed.rows[0]?.deleted) deny("Não foi possível confirmar a exclusão do usuário.", 404);
       await client.query("COMMIT");
       transactionOpen = false;
+      try {
+        await deleteMobFlowCredentialUsers([userId]);
+      } catch (cleanupError) {
+        console.error("[MobFlow PDV user delete Auth cleanup]", cleanupError instanceof Error ? cleanupError.message : "unknown");
+        return Response.json({ ok: false, error: "O perfil foi desativado, mas a credencial ainda aguarda remoção." }, { status: 503 });
+      }
       return Response.json({ ok: true });
     }
 
@@ -312,15 +338,11 @@ async function handleUsers(request: Request) {
       const password = String(body["password"] ?? "");
       if (password.length < 6) deny("A senha precisa ter pelo menos 6 caracteres.");
       const hash = await bcrypt.hash(password, 12);
-      const update = await client.query(
-        `UPDATE public."account" SET password=$2,"updatedAt"=now()
-         WHERE "userId"=$1 AND "providerId"='credential' AND "accountId"=$1`,
-        [userId, hash],
-      );
-      if (!update.rowCount) deny("Não foi possível localizar a credencial deste usuário.", 404);
-      await client.query('DELETE FROM public."session" WHERE "userId"=$1', [userId]);
+      // No operational rows change in this action; commit the authorization check
+      // before updating the separate Auth database to avoid a cross-database partial commit.
       await client.query("COMMIT");
       transactionOpen = false;
+      await updateMobFlowCredentialPassword(userId, hash);
       return Response.json({ ok: true });
     }
 

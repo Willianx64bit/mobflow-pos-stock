@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { AppHeader } from "@/components/AppHeader";
 import { actions, brl, buildPixPayload, printReceipt, useStore, type Sale } from "@/lib/store";
+import { verifyFiadoPassword } from "@/lib/fiado-password";
 
 import { UserRound, ArrowLeft, ReceiptText, LockKeyhole, SlidersHorizontal, CalendarDays } from "lucide-react";
 
@@ -16,7 +17,7 @@ function Fiado() {
   const settings = useStore((s) => s.settings);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<"todos" | "pendentes" | "pagos">("todos");
+  const [filter, setFilter] = useState<"todos" | "pendentes" | "quitados">("pendentes");
   const navigate = useNavigate();
   const [paymentValue, setPaymentValue] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<"cash" | "card" | "pix">("cash");
@@ -51,7 +52,7 @@ function Fiado() {
     if (change) confirmFiadoChange(change);
   };
 
-  const confirmFiadoChange = (change: () => void | Promise<void>) => {
+  const confirmFiadoChange = async (change: () => void | Promise<void>) => {
     if (authorizing) return;
     setPendingChange(() => change);
     setPasswordInput("");
@@ -61,31 +62,16 @@ function Fiado() {
 
   const submitFiadoPassword = async () => {
     if (authorizing) return;
-    const username = sessionStorage.getItem("mobflow-username")?.trim() || "";
-    if (!username) { setPasswordError("Entre com um usuário do PDV para confirmar esta alteração."); return; }
-    if (!passwordInput) { setPasswordError("Informe sua senha para confirmar."); return; }
-    const cnpj = (localStorage.getItem("mobflow-company-cnpj") || "").replace(/\D/g, "");
-    if (cnpj.length !== 14) { setPasswordError("Não foi possível identificar o CNPJ desta empresa. Entre novamente na gerência e tente de novo."); return; }
     setAuthorizing(true);
     setPasswordError("");
     try {
-      const response = await fetch("/api/mobflow/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({ username, password: passwordInput, cnpj, expectedRole: "pdv" }),
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || !data?.ok || data?.profile?.role !== "pdv") {
-        setPasswordError("Senha incorreta ou usuário do PDV inválido.");
-        return;
-      }
+      await verifyFiadoPassword(passwordInput);
       await pendingChange?.();
       setPasswordModalOpen(false);
       setPasswordInput("");
       setPendingChange(null);
     } catch (error) {
-      setPasswordError(error instanceof Error ? error.message : "Não foi possível concluir a operação. Tente novamente.");
+      setPasswordError(error instanceof Error ? error.message : "Não foi possível confirmar sua senha.");
     } finally {
       setAuthorizing(false);
     }
@@ -123,7 +109,7 @@ function Fiado() {
               </div>
             </section>
             <section className="space-y-3">
-              <section className="glass p-4"><div className="grid gap-3 md:grid-cols-[1fr_auto]"><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Pesquisar cliente..." className="w-full rounded-xl border border-border bg-background px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-primary/30" /><div className="flex gap-2">{(["todos", "pendentes", "pagos"] as const).map((item) => <button key={item} onClick={() => setFilter(item)} className={`rounded-xl px-4 py-2 text-xs font-bold ${filter === item ? "bg-primary text-primary-foreground" : "bg-secondary hover:bg-accent"}`}>{item === "todos" ? "Todos" : item === "pendentes" ? "Pendentes" : "Pagos"}</button>)}</div></div></section>
+              <section className="glass p-4"><div className="grid gap-3 md:grid-cols-[1fr_auto]"><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Pesquisar cliente..." className="w-full rounded-xl border border-border bg-background px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-primary/30" /><div className="flex gap-2">{(["todos", "pendentes", "quitados"] as const).map((item) => <button key={item} onClick={() => setFilter(item)} className={`rounded-xl px-4 py-2 text-xs font-bold ${filter === item ? "bg-primary text-primary-foreground" : "bg-secondary hover:bg-accent"}`}>{item === "todos" ? "Todos" : item === "pendentes" ? "Pendentes" : "Quitados"}</button>)}</div></div></section>
               {customers.length === 0 && <div className="glass p-8 text-center text-sm text-muted-foreground">Nenhum fiado registrado.</div>}
               {visibleCustomers.map(([customer, customerSales]) => {
                 const total = customerSales.reduce((sum, s) => sum + remaining(s), 0);

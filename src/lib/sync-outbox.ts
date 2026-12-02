@@ -1,9 +1,9 @@
-export type SyncDomain = "sales" | "cash" | "stock";
+export type SyncDomain = "sales" | "cash" | "stock" | "receivables";
 export type SyncCommand = {
   id: string;
   tenantId: string;
   domain: SyncDomain;
-  endpoint: "/api/mobflow/sales" | "/api/mobflow/cash" | "/api/mobflow/stock";
+  endpoint: "/api/mobflow/sales" | "/api/mobflow/cash" | "/api/mobflow/stock" | "/api/mobflow/receivables";
   idempotencyKey: string;
   payload: Record<string, unknown>;
   createdAt: string;
@@ -33,6 +33,7 @@ const DB_VERSION = 1;
 const COMMANDS = "commands";
 const META = "meta";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+let lastCommandTimestamp = 0;
 
 function requestValue<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -88,16 +89,20 @@ export function createSyncCommand(input: {
   idempotencyKey?: string;
   createdAt?: string;
 }): SyncCommand {
-  const endpoint = input.domain === "sales" ? "/api/mobflow/sales" : input.domain === "cash" ? "/api/mobflow/cash" : "/api/mobflow/stock";
+  const endpoint = input.domain === "sales" ? "/api/mobflow/sales" : input.domain === "cash" ? "/api/mobflow/cash" : input.domain === "stock" ? "/api/mobflow/stock" : "/api/mobflow/receivables";
   const id = input.id ?? makeUuid();
   const idempotencyKey = input.idempotencyKey ?? makeUuid();
   if (!input.tenantId.trim() || !UUID_RE.test(id) || !UUID_RE.test(idempotencyKey)) {
     throw new Error("Identificadores inválidos para a fila incremental.");
   }
+  const requestedTimestamp = input.createdAt ? Date.parse(input.createdAt) : Date.now();
+  if (!Number.isFinite(requestedTimestamp)) throw new Error("Data de criação inválida para a fila incremental.");
+  const orderedTimestamp = input.createdAt ? requestedTimestamp : Math.max(requestedTimestamp, lastCommandTimestamp + 1);
+  lastCommandTimestamp = Math.max(lastCommandTimestamp, orderedTimestamp);
   return {
     id, tenantId: input.tenantId, domain: input.domain, endpoint, idempotencyKey,
     payload: { ...input.payload, idempotencyKey },
-    createdAt: input.createdAt ?? new Date().toISOString(),
+    createdAt: new Date(orderedTimestamp).toISOString(),
     attempts: 0, status: "pending",
   };
 }
@@ -112,7 +117,7 @@ export class SyncOutbox {
   }
 
   async enqueue(command: SyncCommand): Promise<SyncCommand> {
-    const expectedEndpoint = command.domain === "sales" ? "/api/mobflow/sales" : command.domain === "cash" ? "/api/mobflow/cash" : command.domain === "stock" ? "/api/mobflow/stock" : null;
+    const expectedEndpoint = command.domain === "sales" ? "/api/mobflow/sales" : command.domain === "cash" ? "/api/mobflow/cash" : command.domain === "stock" ? "/api/mobflow/stock" : command.domain === "receivables" ? "/api/mobflow/receivables" : null;
     if (!UUID_RE.test(command.id) || !UUID_RE.test(command.idempotencyKey) ||
       !command.tenantId.trim() || command.endpoint !== expectedEndpoint ||
       command.payload?.["idempotencyKey"] !== command.idempotencyKey) {
@@ -206,6 +211,17 @@ export class SyncOutbox {
     return records.filter((item) => item.tenantId === tenantId && item.status === "failed").length;
   }
 
+  async clearCommands(tenantId: string): Promise<void> {
+    const db = await this.db();
+    const transaction = db.transaction(COMMANDS, "readwrite");
+    const store = transaction.objectStore(COMMANDS);
+    const records = await requestValue(store.getAll()) as SyncCommand[];
+    for (const command of records) {
+      if (command.tenantId === tenantId) store.delete(command.id);
+    }
+    await transactionDone(transaction);
+  }
+
   async clearTenant(tenantId: string): Promise<void> {
     const db = await this.db();
     const transaction = db.transaction([COMMANDS, META], "readwrite");
@@ -268,7 +284,7 @@ export class SyncOutbox {
 }
 
 export type SyncTransport = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
-export type OutboxFlushResult = { sent: number; failed: number; pending: number };
+export type OutboxFlushResult = { sent: number; failed: number; pending: number; lastError?: string };
 
 const isRetryable = (status: number) => status === 401 || status === 403 || status === 408 || status === 425 || status === 429 || status >= 500;
 
@@ -280,6 +296,7 @@ export async function flushSyncOutbox(
 ): Promise<OutboxFlushResult> {
   const commands = await outbox.listPending(tenantId, limit);
   let sent = 0, failed = 0;
+  let lastError: string | undefined;
   for (const command of commands) {
     await outbox.markAttempt(command.id);
     try {
@@ -289,23 +306,27 @@ export async function flushSyncOutbox(
         body: JSON.stringify(command.payload),
       });
       const body = await response.json().catch(() => ({})) as { ok?: boolean; error?: string; code?: string };
-      if (response.ok && body.ok !== false) {
+      if (response.ok && body.ok === true) {
         await outbox.acknowledge(command.id);
         sent++;
       } else if (isRetryable(response.status)) {
+        lastError = body.error ?? body.code ?? `O servidor não confirmou a operação (HTTP ${response.status}).`;
         break;
       } else {
-        await outbox.markFailed(command.id, body.error ?? `Falha HTTP ${response.status}`);
+        const reason = body.error ?? body.code ?? `Falha HTTP ${response.status}`;
+        await outbox.markFailed(command.id, reason);
+        lastError = `${command.domain} · ${command.endpoint} · HTTP ${response.status}: ${reason}`;
         failed++;
         // Do not send later commands that may depend on the rejected operation.
         break;
       }
-    } catch {
+    } catch (error) {
       // Keep the command pending. Its stable idempotency key makes retry safe after a lost response.
+      lastError = error instanceof Error ? error.message : "Falha de comunicação com o servidor.";
       break;
     }
   }
-  return { sent, failed, pending: await outbox.pendingCount(tenantId) };
+  return { sent, failed, pending: await outbox.pendingCount(tenantId), ...(lastError ? { lastError } : {}) };
 }
 
 export async function pullSyncEvents(
@@ -322,7 +343,7 @@ export async function pullSyncEvents(
   let applied = 0, hasMore = false;
   for (let pageNumber = 0; pageNumber < Math.max(1, maxPages); pageNumber++) {
     const categoryQuery = categories?.length ? `&categories=${encodeURIComponent(categories.join(","))}` : "";
-    const deliveryQuery = options.deliveryMode ? `&deliveryMode=${options.deliveryMode}` : "";
+    const deliveryQuery = `&deliveryMode=${encodeURIComponent(options.deliveryMode ?? "automatic")}`;
     const entityTypeQuery = options.entityTypes?.length ? `&entityTypes=${encodeURIComponent(options.entityTypes.join(","))}` : "";
     const response = await transport(`/api/mobflow/sync/events?cursor=${encodeURIComponent(cursor)}&limit=100${categoryQuery}${deliveryQuery}${entityTypeQuery}`, {
       method: "GET", credentials: "same-origin",
@@ -370,7 +391,7 @@ export async function runIncrementalSync(input: {
   tenantId: string;
   applyEvents: (events: SyncEvent[]) => Promise<void> | void;
   transport?: SyncTransport;
-}): Promise<{ sent: number; failed: number; pending: number; applied: number; cursor: string; hasMore: boolean }> {
+}): Promise<{ sent: number; failed: number; pending: number; applied: number; cursor: string; hasMore: boolean; lastError?: string }> {
   const pushed = await flushSyncOutbox(input.outbox, input.tenantId, input.transport);
   const pulled = await pullSyncEvents(input.outbox, input.tenantId, input.applyEvents, input.transport);
   return { ...pushed, ...pulled };
