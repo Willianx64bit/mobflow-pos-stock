@@ -470,3 +470,15 @@ Inventário dos nove arquivos SQL em `Willianx64bit/mobflow-will/database/migrat
 - 0003, 0008 e 0009 pertencem ao banco Auth; não aplicar no banco operacional PDV.
 - A tabela `mobflow_admin_backup_code_events` é lida pela API Admin e escrita pela API Better Auth, ambas usando `MOBFLOW_AUTH_DATABASE_URL`.
 - O banco Auth Admin atual já tem essas tabelas e 1 usuário/2FA; não executar schema novamente sem diff e não substituir a identidade existente.
+
+
+## 11. Revalidação independente — 2026-12-02
+- Comparação GitHub atual confirmou Admin migration 195 commits à frente de main (0 atrás).
+- Comparação GitHub atual confirmou PDV integration 123 commits à frente de migration (0 atrás). A integração contém os módulos desktop e os documentos de produção, mas continua em PR draft e não foi promovida.
+- CI do commit `a9e24e8783e61c1da1492374923a2bef45190ce1` terminou com sucesso no run 46899947364.
+- Consulta direta aos projetos Vercel novos retornou zero deployments para Admin e PDV. Os domínios verificados são apenas alvos atribuídos, não aplicações publicadas.
+- Consulta direta ao banco PDV Operational Production `mobflow_pdv_prod`: zero tabelas públicas.
+- Consulta direta ao banco PDV Auth Production `mobflow_pdv_auth`: zero tabelas públicas.
+- A conexão de leitura usada na consulta operacional foi `mobflow_owner`; não deve ser usada como runtime. A conexão Auth foi `mobflow_auth`; permissões e schema runtime ainda devem ser formalizados.
+- Inspeção estática da branch confirmou que o Fiado desktop já tem chamada transacional de recebíveis, chave idempotente, fallback para outbox após falha de transporte e atualização local somente após confirmação da persistência do comando. O fluxo continua sujeito a testes integrados reais.
+- Esta revalidação não aplicou SQL, não alterou dados, não criou deployments e não tocou nos domínios Preview.
