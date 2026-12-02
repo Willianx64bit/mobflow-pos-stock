@@ -1,0 +1,42 @@
+name: Integration validation
+
+on:
+  push:
+    branches:
+      - integration/neon-desktop-production
+  pull_request:
+    branches:
+      - migration/neon-preparation
+    paths:
+      - "src/**"
+      - "package.json"
+      - "bun.lock"
+      - "vite.config.ts"
+      - "vitest.config.ts"
+      - "tsconfig.json"
+      - ".github/workflows/integration-validation.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobflow-integration-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.14"
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Run automated tests
+        run: bun run test
+      - name: Build production bundle
+        run: bun run build
