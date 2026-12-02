@@ -113,3 +113,11 @@ Consulta somente leitura do catálogo de políticas:
 2. Desenhar política ou interface restrita para eventos de cobrança/auditoria sem abrir acesso cross-tenant.
 3. Garantir que funções SECURITY DEFINER validem empresa e ator antes de ler tabelas sem RLS.
 4. Testar com duas empresas e dois usuários, incluindo tentativas de leitura, alteração e eventos cruzados; sucesso de login isolado não comprova isolamento RLS.
+
+
+## Revisão adicional do split Auth — 02/12/2026
+Durante revisão linha a linha de `202612020001_auth_database_split_user_lifecycle.sql`, foi encontrado um conflito com a migração `20261115_company_scoped_pdv_usernames.sql`: a função `mobflow_create_pdv_profile` ainda verificava username globalmente e consultava/reativava `account_allowlist` apenas por username. Isso impedia que empresas diferentes reutilizassem o mesmo identificador, apesar do contrato de unicidade por empresa.
+
+**Correção realizada na branch de integração:** a verificação de perfil agora usa `(account_id, username)`; a allowlist usa `(username, cnpj)` tanto na leitura quanto na reativação. Foi acrescentado teste estático de regressão em `src/test/mobflow-users-api.test.ts`. Commit da correção SQL: `99d2a3e`; teste: `e370a33`.
+
+A correção ainda aguarda CI. Não foi aplicada em qualquer banco. O ensaio deve confirmar que o par de chaves composto está presente no destino e que duas empresas conseguem criar o mesmo username sem colisão, enquanto a duplicidade dentro da mesma empresa continua bloqueada.
