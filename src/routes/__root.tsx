@@ -201,7 +201,8 @@ function RootComponent() {
   const [preparationMessage, setPreparationMessage] = useState("Validando acesso da empresa...");
   const [authenticated, setAuthenticated] = useState(false);
   const [userLoginRequired, setUserLoginRequired] = useState(false);
-  const isDesktopApp = Boolean(globalThis.window?.mobflowDesktop);
+  const [isDesktopApp, setIsDesktopApp] = useState(false);
+  useEffect(() => { setIsDesktopApp(Boolean(window.mobflowDesktop)); }, []);
 
   const prepareDesktopShellCache = async () => {
     if (!window.mobflowDesktop) return;
