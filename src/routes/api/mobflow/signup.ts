@@ -170,6 +170,7 @@ async function completeManagerSetup(body: Record<string, unknown>) {
       [company.account_id, authEmail(username, company.account_id), username],
     );
     if (!updatedUser.rowCount) {
+      await authClient.query("ROLLBACK");
       await client.query("ROLLBACK");
       return errorResponse("Não foi possível localizar a conta do primeiro acesso.", 404);
     }
