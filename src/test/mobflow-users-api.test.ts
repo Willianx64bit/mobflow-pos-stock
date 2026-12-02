@@ -93,6 +93,11 @@ describe("MobFlow PDV user lifecycle across operational and Auth databases", () 
     expect(definition).toContain("target.role = 'pdv'");
     expect(definition).not.toContain("target.active = true");
   });
+  it("removes the legacy username-only login lookup", () => {
+    const sql = readFileSync(resolve(process.cwd(), "neon/migrations/202612020001_auth_database_split_user_lifecycle.sql"), "utf8");
+    expect(sql).toContain("DROP FUNCTION IF EXISTS public.mobflow_find_login_profile(text);");
+  });
+
   it("keeps PDV usernames unique per company in the Auth split migration", () => {
     const sql = readFileSync(resolve(process.cwd(), "neon/migrations/202612020001_auth_database_split_user_lifecycle.sql"), "utf8");
     const start = sql.indexOf("CREATE OR REPLACE FUNCTION public.mobflow_create_pdv_profile");
