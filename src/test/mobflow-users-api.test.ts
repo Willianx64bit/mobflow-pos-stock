@@ -93,4 +93,17 @@ describe("MobFlow PDV user lifecycle across operational and Auth databases", () 
     expect(definition).toContain("target.role = 'pdv'");
     expect(definition).not.toContain("target.active = true");
   });
+  it("keeps PDV usernames unique per company in the Auth split migration", () => {
+    const sql = readFileSync(resolve(process.cwd(), "neon/migrations/202612020001_auth_database_split_user_lifecycle.sql"), "utf8");
+    const start = sql.indexOf("CREATE OR REPLACE FUNCTION public.mobflow_create_pdv_profile");
+    const end = sql.indexOf("$function$;", start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    const definition = sql.slice(start, end);
+    expect(definition).toContain("WHERE account_id = p_account_id AND username = p_username");
+    expect(definition).toContain("WHERE username = p_username AND cnpj = manager_cnpj");
+    expect(definition).toContain("WHERE username = p_username AND cnpj = manager_cnpj");
+    expect(definition).not.toContain("WHERE username = p_username)");
+    expect(definition).not.toContain("WHERE username = p_username\\n");
+  });
+
 });
