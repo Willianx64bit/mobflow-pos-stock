@@ -260,3 +260,20 @@ Regras obrigatórias:
 - A reconciliação da empresa antiga de Production continua sendo uma trilha separada e obrigatória.
 
 Este esclarecimento resolve a finalidade dos 71.804 produtos: eles são úteis e autorizados para testes. Não resolve, por si só, a procedência/completude do backfill histórico de `mobflow_pdv_real_backfill`, nem autoriza qualquer escrita, restauração ou deploy.
+
+
+## Evidência adicional — reconciliação do backfill (02/12/2026)
+
+A confirmação do usuário estabelece que `mobflow_pdv_clean_start` contém a empresa usada para testes e seus 71.804 produtos. Essa base fica classificada como massa de teste reutilizável, fora da Production, e deve continuar disponível separadamente após o cutover.
+
+A auditoria read-only do branch Neon `br-red-tree-bdk94c7k` identificou quatro bancos relevantes:
+- `mobflow_pdv_clean_start`: 33 tabelas públicas; empresa de teste confirmada pelo usuário; 71.804 produtos conforme contagem já auditada.
+- `mobflow_pdv_real_backfill`: 25 tabelas públicas, mas zero linhas nas tabelas centrais consultadas (companies, profiles, app_state, backfill_runs, products, sales e stock_movements).
+- `mobflow_pdv_test`: 2 empresas, 9 perfis, 4 snapshots e 4 marcadores; marcadores registram somente 2 produtos, 1 venda e 3 movimentos de estoque no total. Não corresponde, pelos números, ao relatório histórico de 9/11 (2 empresas, 7 perfis, 73 vendas, 124 movimentos de estoque).
+- `mobflow_pdv_import_rehearsal`: esquema parcial de ensaio, sem tabelas relacionais de catálogo/vendas/estoque.
+
+Os workflows GitHub Actions associados ao commit `c09161f5f13c44bb807b9fa256877da0d8ceae3f` foram encontrados e concluíram com sucesso, mas validam testes/build; não possuem artefatos de backfill. Portanto, não comprovam a execução/cópia histórica descrita no relatório.
+
+Conclusão: o banco `mobflow_pdv_real_backfill` está vazio hoje e o banco `mobflow_pdv_test` contém apenas fixtures/ensaios em volume incompatível com o relatório. A carga histórica de 73 vendas/124 movimentos ainda não foi localizada. O relatório de 9/11 continua sendo evidência documental de uma execução anterior, mas não é suficiente para comprovar o estado atual do destino nem a preservação da empresa antiga.
+
+Próxima ação necessária: localizar export/backup autorizado do Supabase PDV ou artefato original da execução de backfill. O projeto Supabase PDV está INACTIVE; não reativar/restaurar sem autorização explícita. Nenhum banco, dado, migration, role, variável ou deployment foi alterado nesta auditoria.
