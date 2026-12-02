@@ -3,7 +3,7 @@ import { subscribeToTenantEvents } from "@/lib/neon-realtime";
 import { SyncOutbox, createSyncCommand, flushSyncOutbox, pullSyncEvents, runIncrementalSync } from "@/lib/sync-outbox";
 import { applySyncEventsToState, UnsupportedSyncEventError } from "@/lib/sync-event-apply";
 import { getOfflineCatalogStatus, readOfflineCatalog, removeOfflineCatalogProduct, replaceOfflineCatalog, upsertOfflineCatalogProducts } from "@/lib/product-catalog";
-import { syncOfflineProductSearchDelta } from "@/lib/product-search";
+import { refreshOfflineProductSearchIndex, syncOfflineProductSearchDelta } from "@/lib/product-search";
 
 export type Product = { id: string; version?: number; active?: boolean; code: string; barcodes?: string[]; ref?: string | undefined; name: string; price: number; cost?: number | undefined; stock: number; minStock: number; category: string; unit: "un" | "kg"; photo?: string | undefined; photoObjectKey?: string | undefined };
 
@@ -569,6 +569,9 @@ async function refreshDesktopOfflineCatalog(accountId: string): Promise<Product[
   if (!cached.hasCatalog || cached.products.length === 0) {
     throw new Error("O catálogo completo não foi confirmado no armazenamento local.");
   }
+  void refreshOfflineProductSearchIndex(accountId).catch((error) =>
+    console.warn("[MobFlow Offline Search] O índice não foi revalidado após baixar o catálogo:", error)
+  );
   return cached.products.map((product) => ({
     ...product,
     unit: normalizeProductUnit(product.unit),
@@ -1617,6 +1620,7 @@ export async function applyIncrementalEvents(events: import("@/lib/sync-outbox")
     }
     return contact;
   }))).filter((contact): contact is BusinessContact => contact !== null);
+  const previousProducts = state.products ?? [];
   const next = applySyncEventsToState(state, events);
   const hasWriteoffSnapshot = events.some((event) => event.category === "stock" && event.entity_type === "stock_writeoff" && event.payload?.["snapshotAvailable"] === true);
   const hasTransferSnapshot = events.some((event) => event.category === "stock" && event.entity_type === "stock_transfer" && event.payload?.["snapshotAvailable"] === true);
@@ -1657,6 +1661,7 @@ export async function applyIncrementalEvents(events: import("@/lib/sync-outbox")
     next.contacts = contacts;
   }
   state = next;
+  if (state.products !== previousProducts) persistDesktopCatalogDelta(previousProducts, state.products ?? []);
   if (events.some((event) => event.category === "settings" && event.entity_type === "company_settings")) {
     const privateData = await loadPrivateData([]);
     state = { ...state, settings: { ...state.settings, ...privateData.settings } };
