@@ -1,0 +1,72 @@
+# Manifesto de migrações MobFlow — preparação Production
+
+Atualizado em 02/12/2026. Inventário estático da branch `integration/neon-desktop-production`.
+**Este documento não autoriza execução. Nenhuma migração foi aplicada por causa deste inventário.**
+
+## Destinos lógicos
+
+- **PDV operacional:** dados de empresa, produtos, vendas, caixa, estoque, sincronização e funções operacionais.
+- **PDV Auth:** Better Auth (`user`, `session`, `account`, `verification`) e credenciais.
+- **Banco operacional compartilhado/Admin:** tabelas de cobrança e auditoria consumidas pelo Admin; requer papel Admin de privilégio mínimo.
+- **Preview/teste:** migrações com papéis, nomes de branch, dados ou owners específicos do ambiente atual.
+- **DRAFT:** não executável; depende de revisão e ensaio.
+
+## Inventário e classificação
+
+| Arquivo | Destino candidato | Estado / bloqueio |
+|---|---|---|
+| `0001_initial_schema.sql` | PDV operacional | Baseline de teste; não é baseline Production validada |
+| `0002_neon_auth_identity_links.sql` | PDV operacional (se Neon Managed Auth permanecer) | Reavaliar: Better Auth separado muda a necessidade desta ponte |
+| `0003_runtime_role_and_auth_subject_policy.sql` | PDV operacional | Papel `mobflow_api`; revisar grants e modelo de identidade |
+| `0004_better_auth_core_schema.sql` | PDV Auth | Separar do banco operacional; criar runtime Auth dedicado |
+| `0005_incremental_sync_foundation.sql` | PDV operacional | Aditiva; validar RLS, sequência e idempotência em ensaio |
+| `0006_operational_relational_foundation_DRAFT.sql` | PDV operacional | DRAFT; não executar |
+| `0006_realtime_signal_without_rls.sql` | PDV operacional | Realtime; dependência de 0005 e endpoint autenticado |
+| `0007_incremental_sales_cash_event_compatibility_DRAFT.sql` | PDV operacional | DRAFT; numeração duplicada |
+| `0007_realtime_signal_automatic_only.sql` | PDV operacional | Depende de eventos e funções anteriores; revisar grants |
+| `0008_app_state_relational_backfill_DRAFT.sql` | PDV operacional | DRAFT; backfill destrutivo em escopo controlado; exige snapshot, checksum, ensaio e rollback |
+| `20261107010000_admin_billing_settings.sql` | Operacional compartilhado/Admin | Originou-se em QA; revisar contrato e RLS |
+| `20261110030000_preview_auth_runtime_permissions.sql` | Preview/teste | Papéis `mobflow_api_test*`; não copiar |
+| `20261110040000_reconcile_preview_billing_price.sql` | Preview/teste | Correção de preço específica; nunca executar em Production sem decisão comercial explícita |
+| `20261110050000_public_signup_runtime_permissions.sql` | Preview/teste | Usa `mobflow_admin_auth_preview`; reescrever com papel Production |
+| `20261110060000_signup_dedicated_role_grants.sql` | Preview/teste | Papel `mobflow_signup_preview`; reescrever |
+| `20261110070000_signup_rls_and_subscription_gate.sql` | Preview/teste | Referencia branch/db e papéis Preview; reescrever e validar isolamento |
+| `20261110130000_fix_login_profile_rls.sql` | PDV operacional | Rever função SECURITY DEFINER, contexto tenant e owner |
+| `20261110140000_fix_pdv_login_role_permissions.sql` | Preview/teste | Concede role a `mobflow_admin_data_preview`; não copiar |
+| `20261110160000_manager_password_security_definer.sql` | PDV operacional/Auth conforme split | Owner `mobflow_pdv_test_owner`; reescrever e revisar segredos |
+| `20261110173000_create_pdv_user_security_definer.sql` | PDV operacional/Auth conforme split | Owner e role Preview/teste; substituída em parte pelo lifecycle split |
+| `202611120001_grant_manager_password_helpers_to_api.sql` | PDV operacional | Grant para `mobflow_api`; validar função e papel final |
+| `202611120002_list_pdv_users_with_manager_permission.sql` | PDV operacional | Owner de teste; revisar tenant e autorização Gerência |
+| `202611120003_delete_pdv_user_security_definer.sql` | PDV operacional/Auth conforme split | Soft-delete histórico mais novo; evitar aplicar versões duplicadas |
+| `202611130001_auth_security_state.sql` | PDV operacional ou Auth (decisão pendente) | Determinar qual DB é fonte de rate-limit e segurança |
+| `202611130002_login_audit_events.sql` | PDV operacional/Auth (decisão pendente) | Definir retenção e acesso do Admin |
+| `202611140001_login_audit_altitude.sql` | Mesmo destino de login audit | Dependente de 130002 |
+| `20261115_billing_plan_prices.sql` | Operacional compartilhado/Admin | Compatibilidade de planos; revisar valores NULL e Admin API |
+| `20261115_company_scoped_pdv_usernames.sql` | PDV operacional | Rever índices, unicidade por empresa e funções SECURITY DEFINER |
+| `20261115_subscription_payment_events.sql` | Operacional compartilhado/Admin | Cabeçalho indica Preview; revisar idempotência e papel Admin |
+| `20261115_subscription_plan_contract_snapshot.sql` | Operacional compartilhado/Admin | Preservar contratos legados e validar cálculos |
+| `202611260001_soft_delete_pdv_users_with_history.sql` | PDV operacional/Auth conforme split | Owner `mobflow_pdv_test_owner`; reconciliar com lifecycle split |
+| `202612020001_auth_database_split_user_lifecycle.sql` | PDV operacional + PDV Auth (duas etapas coordenadas) | Ensaio obrigatório; não é uma transação cross-database; retry/compensação requer teste |
+
+## Regras de sequenciamento
+
+1. Não usar a numeração do nome como ledger: há dois arquivos 0006 e dois 0007, além de DRAFTs.
+2. Criar manifestos independentes para PDV operacional, PDV Auth e banco operacional compartilhado/Admin.
+3. Antes de aplicar: fixar commit, calcular SHA-256 do conteúdo SQL, registrar checksum, dependências, owner, grants, RLS e estado prévio.
+4. Não executar migrações Preview, correções de preço Preview ou DRAFTs em Production.
+5. Não usar owner como conexão da aplicação. Criar papéis runtime distintos e sem BYPASSRLS.
+6. Rever todas as funções SECURITY DEFINER: owner, search_path, validação tenant, execute grants e referências a `session_user`.
+7. O split Auth/operacional não é atômico entre bancos. Criar comportamento retryável e teste de falha parcial antes de qualquer migração real.
+8. Backfill relacional somente depois de snapshot verificável, contagem por tenant, checksum, teste de repetição e rollback ensaiado.
+
+## Próximas verificações obrigatórias
+
+- Capturar catálogo real de roles, memberships, default privileges, grants, owners de funções e políticas RLS em cada branch de ensaio.
+- Comparar o SQL de cada migração com o catálogo da branch alvo e identificar o que já existe.
+- Ensaiar criação de usuário, alteração de senha, desativação/remoção e retry de credencial entre bancos.
+- Ensaiar o backfill DRAFT sem apagar `app_state`, medindo divergências por empresa.
+- Só então gerar os scripts finais imutáveis para cada destino.
+
+## Integridade da fonte
+
+Os identificadores de blob GitHub são usados no inventário técnico como referências de versão, não como SHA-256. Checksums SHA-256 locais ainda precisam ser calculados antes do primeiro ensaio de execução.
