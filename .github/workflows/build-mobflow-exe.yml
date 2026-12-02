@@ -110,10 +110,7 @@ jobs:
         working-directory: ${{ github.workspace }}
         env:
           MOBFLOW_DESKTOP_BUILD: "1"
-          # Never point the official desktop app at the isolated Preview branch.
-          # Set this GitHub Actions variable only to the production Neon Realtime URL.
-          # If it is unset, the app uses the incremental event-polling fallback.
-          VITE_NEON_REALTIME_URL: ${{ vars.MOBFLOW_PRODUCTION_NEON_REALTIME_URL }}
+          # Test-only integration installer: no Realtime URL or Production secret is embedded.
           # Integration builds remain test-only on the existing app-config.cjs host.
           # Keep incremental event cutover disabled until Production bootstrap is approved.
           VITE_MOBFLOW_INCREMENTAL_SYNC: "false"
@@ -229,7 +226,7 @@ jobs:
       - name: Publicar instalador como artefato
         uses: actions/upload-artifact@v4
         with:
-          name: mobflow-windows-exe-${{ steps.desktop-version.outputs.version }}
+          name: mobflow-windows-exe-integration-test-${{ steps.desktop-version.outputs.version }}
           path: |
             desktop-wrapper/dist/*.exe
             desktop-wrapper/dist/*.exe.sha256
