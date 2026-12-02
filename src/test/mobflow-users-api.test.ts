@@ -29,6 +29,7 @@ vi.mock("@/lib/server/mobflow-auth", () => ({
 
 vi.mock("@/lib/server/neon", () => ({
   getNeonPool: () => ({ connect }),
+  releaseTransaction: vi.fn(async () => undefined),
 }));
 
 vi.mock("@/lib/server/auth-db", () => ({
