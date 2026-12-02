@@ -503,3 +503,12 @@ A base `mobflow_pdv_clean_start` é uma referência operacional preenchida, não
 
 - Admin: `migration/neon-preparation` e `production` estão idênticas (0 à frente / 0 atrás).
 - PDV: `migration/neon-preparation` e `desktop/exe-fast-export-integrity` continuam divergentes (553 commits exclusivos da desktop e 201 exclusivos da migration). A branch de integração continua sendo a candidata para reconciliação seletiva; não fazer merge automático.
+
+
+## Divergência entre backfill histórico e estado atual — 02/12/2026
+
+O relatório `docs/migration/96-real-backfill-and-automatic-event-contract.md` afirma que `mobflow_pdv_real_backfill` foi preenchido com 2 empresas, 7 perfis, 2 snapshots e dados relacionais. A consulta read-only atual ao mesmo projeto/branch/banco retornou zero registros em companies, profiles, account_allowlist, app_state, mobflow_legacy_backfill_runs, products, sales, sale_items, sale_payments, cash_sessions, cash_movements, stock_movements, promotions e receivable_payments.
+
+Na mesma branch, `mobflow_pdv_clean_start` contém 1 empresa, 5 perfis, 6 allowlist, 1 snapshot, 71.804 produtos, 130 vendas, 158 itens, 144 pagamentos, 10 sessões de caixa, 4 movimentos de caixa, 96.175 movimentos de estoque, 2 promoções e 14 recebimentos de Fiado; o marcador de backfill está vazio.
+
+Essa diferença impede considerar o backfill histórico comprovado no estado atual. A causa ainda não foi determinada (banco esvaziado/recriado, branch/execução diferente ou documentação antiga). Não executar backfill novamente sobre nenhum banco existente. Próximo passo: localizar artefato/log original e reconciliar com backup/export autorizado da origem, preservando IDs e tenants.
