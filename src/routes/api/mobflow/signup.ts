@@ -138,6 +138,7 @@ async function completeManagerSetup(body: Record<string, unknown>) {
 
   const client = await getSignupPool().connect();
   let previousAuthUser: Awaited<ReturnType<typeof updateMobFlowCredentialUserDetails>> | null = null;
+  let setupAccountId: string | null = null;
   try {
     await client.query("BEGIN");
     const companyResult = await client.query<{ account_id: string; company_name: string; manager_setup_completed_at: string | null }>(
@@ -146,6 +147,7 @@ async function completeManagerSetup(body: Record<string, unknown>) {
       [cnpj, setupToken],
     );
     const company = companyResult.rows[0];
+    setupAccountId = company?.account_id ?? null;
     if (!company || company.manager_setup_completed_at) {
       await client.query("ROLLBACK");
       return errorResponse("Link de primeiro acesso inválido ou já utilizado.", 409);
@@ -178,7 +180,7 @@ async function completeManagerSetup(body: Record<string, unknown>) {
     return Response.json({ ok: true, message: "Acesso do gerente configurado. O pagamento ainda depende da aprovação manual." });
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
-    if (previousAuthUser) await restoreMobFlowCredentialUserDetails(company?.account_id ?? "", previousAuthUser).catch((restoreError) => console.error("[MobFlow manager setup Auth compensation]", restoreError instanceof Error ? restoreError.message : "unknown"));
+    if (previousAuthUser) await restoreMobFlowCredentialUserDetails(setupAccountId ?? "", previousAuthUser).catch((restoreError) => console.error("[MobFlow manager setup Auth compensation]", restoreError instanceof Error ? restoreError.message : "unknown"));
     console.error("[MobFlow manager setup]", error instanceof Error ? error.message : "unknown error");
     return errorResponse("Não foi possível concluir o primeiro acesso.", 500);
   } finally {
