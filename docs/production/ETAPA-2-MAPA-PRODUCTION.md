@@ -438,3 +438,35 @@ A rota `src/routes/api/mobflow/manager-password-recovery.ts`:
 - grava/consulta tokens de recuperação no banco operacional via `getNeonPool()`.
 
 O novo projeto PDV Production ainda tem zero env vars, então o fluxo não está configurado lá. Para Production, além de adicionar as variáveis com valores novos e exclusivos, será necessário alterar o remetente para um endereço no domínio verificado e confirmar que o link usa o novo domínio temporário. Como a conta Resend não tem domínio cadastrado, não ativar a recuperação por e-mail ainda.
+
+
+## 18. Manifesto preliminar das migrations Admin
+
+Inventário dos nove arquivos SQL em `Willianx64bit/mobflow-will/database/migrations/` na branch `production`. Separar por destino antes de qualquer execução:
+
+### Banco operacional PDV / dados Admin
+
+| Arquivo | Classificação / bloqueio |
+|---|---|
+| `0001_admin_delete_company.sql` | Rotina antiga de exclusão; Preview only; revisar se foi substituída por 0002/0004/0007. |
+| `0002_retry_safe_company_deletion.sql` | Cria jobs e funções de exclusão; fixa owner `mobflow_pdv_test_owner`, guard `session_user='mobflow_admin_data_preview'`; não usar como está. |
+| `0004_auditable_retry_safe_company_deletion.sql` | Cria schema/tabelas auditáveis e cinco funções SECURITY DEFINER; fixa owner e guard Preview; requer adaptação Production. |
+| `0005_primary_admin_company_protection.sql` | Remove trigger/function de proteção por e-mail; validar se já aplicado e se o objeto existe. |
+| `0006_remove_company_email_admin_guard.sql` | Remove a mesma proteção incorreta e ajusta fluxo; comparar com 0005 antes de aplicar, pois podem se sobrepor. |
+| `0007_delete_better_auth_users_by_profile_id.sql` | Atualiza finalização de exclusão com purge Better Auth via identity link; guard Preview e owner a revisar. |
+
+### Banco Auth Admin
+
+| Arquivo | Classificação / bloqueio |
+|---|---|
+| `0003_admin_better_auth_schema.sql` | Cria tabelas Better Auth; comentário diz banco Admin dedicado e role `mobflow_admin_auth_preview`; não aplicar no banco de dados operacionais. |
+| `0008_admin_security_stage1.sql` | Adiciona tabelas de login attempts/eventos; comentário exige banco Auth dedicado; grants amplos Preview devem ser reduzidos para Production. |
+| `0009_admin_backup_code_audit.sql` | Cria `mobflow_admin_backup_code_events`; somente Auth DB; concede SELECT/INSERT ao papel Preview. |
+
+### Impedimentos confirmados
+
+- As migrations de exclusão Admin são explicitamente Preview e usam nomes/guards de Preview/Teste.
+- 0005 e 0006 parecem sobrepor a remoção do mesmo trigger; reconciliar estado real antes de incluir uma única versão no manifesto.
+- 0003, 0008 e 0009 pertencem ao banco Auth; não aplicar no banco operacional PDV.
+- A tabela `mobflow_admin_backup_code_events` é lida pela API Admin e escrita pela API Better Auth, ambas usando `MOBFLOW_AUTH_DATABASE_URL`.
+- O banco Auth Admin atual já tem essas tabelas e 1 usuário/2FA; não executar schema novamente sem diff e não substituir a identidade existente.
