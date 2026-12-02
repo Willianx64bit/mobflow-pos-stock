@@ -214,14 +214,14 @@ function PDV() {
   const [localResults, setLocalResults] = useState<Product[]>([]);
   const productById = useMemo(() => new Map(sellableProducts.map((product) => [product.id, product])), [sellableProducts]);
   const fallbackSearchIndex = useMemo(
-    () => localFallbackEnabled || offlineSearchFallback ? buildLocalProductSearchIndex(sellableProducts) : null,
-    [localFallbackEnabled, offlineSearchFallback, sellableProducts],
+    () => offlineSearchFallback || (localFallbackEnabled && !offlineCatalogSearch) ? buildLocalProductSearchIndex(sellableProducts) : null,
+    [localFallbackEnabled, offlineSearchFallback, offlineCatalogSearch, sellableProducts],
   );
 
   useEffect(() => {
     if (!offlineCatalogSearch || !offlineTenantId) {
       setOfflineSearchReady(false);
-      setOfflineSearchFallback(false);
+      setOfflineSearchFallback(offlineCatalogSearch);
       setLocalResults([]);
       return;
     }
