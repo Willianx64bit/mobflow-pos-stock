@@ -207,3 +207,8 @@ As flags relacionais/incrementais devem permanecer desativadas até schema, back
 - A API Better Auth conecta por `MOBFLOW_AUTH_DATABASE_URL` (com fallback para `NEON_DATABASE_URL`). Para separar autenticação, o banco `mobflow_pdv_auth` precisa receber esse schema e um papel runtime dedicado com CRUD somente nas tabelas necessárias; o papel owner `mobflow_auth` não deve ser usado pelo runtime.
 - A migration `0003_runtime_role_and_auth_subject_policy.sql` é do banco operacional: ela depende de `profiles`, `auth_identity_links` e `app_state`. Não aplicá-la no banco Auth separado.
 - O banco operacional Production também precisará do papel `mobflow_api` e do papel separado de signup, com grants avaliados por domínio. O banco operacional Production atualmente só tem `mobflow_owner`.
+
+
+### Conteúdo da base de importação de autenticação
+
+A consulta agregada na base de ensaio `mobflow_auth_import_rehearsal` encontrou 5 usuários Better Auth, 5 contas, 2 sessões, 4 perfis e 2 empresas. Tratar essa base como conjunto de ensaio com possíveis credenciais/hash importados; não copiar para Auth Production nem usar como origem de usuários sem reconciliação e autorização de migração.
