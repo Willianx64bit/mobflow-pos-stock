@@ -532,3 +532,30 @@ A confirmação do usuário autoriza o uso funcional desses dados para testes; e
 - O backfill histórico da empresa antiga permanece não reconciliado. Exigir backup/export autorizado ou artefato original da carga antes de qualquer cutover. Não reativar o Supabase PDV inativo sem autorização.
 
 Esta verificação foi somente leitura; nenhum dado ou configuração foi modificado.
+
+
+## 12. Reauditoria dos projetos Vercel novos — 02/12/2026
+
+Consulta read-only realizada diretamente nos projetos `mobflow-admin-production` e `mobflow-pdv-production` (team MobFlow):
+
+### Admin Production novo
+- Projeto Vercel existe, framework Vite, mas `latestDeployment=null`, `live=false` e a lista de domínios retornada está vazia. Ainda não é uma aplicação publicada.
+- Foram encontradas 8 variáveis no escopo Production: `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `BETTER_AUTH_TRUSTED_ORIGINS`, `MOBFLOW_ADMIN_EMAIL`, `MOBFLOW_AUTH_DATABASE_URL`, `MOBFLOW_DATA_DATABASE_URL`, `CLOUDFLARE_R2_ACCOUNT_ID` e `CLOUDFLARE_R2_BUCKET_NAME`.
+- As variáveis secretas foram listadas sem descriptografia; esta auditoria não validou seus valores nem conectividade.
+- Estão ausentes da lista as credenciais R2 normais `CLOUDFLARE_R2_ACCESS_KEY_ID` e `CLOUDFLARE_R2_SECRET_ACCESS_KEY`, e as credenciais dedicadas de remoção `CLOUDFLARE_R2_DELETE_ACCESS_KEY_ID` e `CLOUDFLARE_R2_DELETE_SECRET_ACCESS_KEY`. O fluxo de comprovantes e a exclusão de empresa não podem ser considerados prontos.
+
+### PDV Production novo
+- Projeto Vercel existe, framework Vite, mas `latestDeployment=null`, `live=false` e a lista de domínios retornada está vazia. Ainda não é uma aplicação publicada.
+- Foram encontradas 18 variáveis no escopo Production, incluindo URLs Better Auth, Neon, signup, Turnstile, R2, flags de bootstrap e sync incremental.
+- As variáveis secretas foram listadas sem descriptografia; esta auditoria não validou seus valores nem conectividade.
+- Não foram encontradas na lista as credenciais de acesso R2 (`CLOUDFLARE_R2_ACCESS_KEY_ID` / `CLOUDFLARE_R2_SECRET_ACCESS_KEY`) nem `RESEND_API_KEY`. Validar se os fluxos que dependem de armazenamento e e-mail precisam dessas variáveis antes de publicar.
+- As flags `MOBFLOW_RELATIONAL_BOOTSTRAP_ENABLED`, `VITE_MOBFLOW_INCREMENTAL_SYNC` e `VITE_MOBFLOW_INCREMENTAL_BOOTSTRAP_READY` estão explicitamente configuradas como `false`; mantê-las desligadas até o backfill, migrations e testes autenticados serem aprovados.
+
+### Proteção e publicação
+- Os dois projetos retornaram SSO protection habilitado para todos os deployments exceto domínios customizados. Incluir esse comportamento na estratégia de teste temporário, para não confundir bloqueio de acesso com erro da aplicação.
+- Nenhuma conexão Git, deployment, variável, domínio, banco ou segredo foi alterado nesta reauditoria.
+- A documentação anterior que dizia “sem variáveis” estava desatualizada; esta seção substitui esse estado para os projetos Vercel novos.
+
+## 13. Estado atual do bloqueio de dados
+
+O projeto Supabase PDV `ezkwubdpblqkdfampopa` foi consultado novamente e permanece `INACTIVE`. A ferramenta disponível oferece uma operação de restauração, mas ela não foi acionada: reativar o projeto pode gerar custos e iniciar uma alteração no serviço de origem. É necessária autorização explícita do usuário antes de restaurar/reativar o Supabase ou usar qualquer backup pago. Até lá, não há fonte validada que permita fechar o backfill histórico da empresa antiga.
