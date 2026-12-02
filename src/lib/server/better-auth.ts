@@ -69,3 +69,11 @@ export function getMobFlowBetterAuth() {
 
   return authInstance;
 }
+
+
+/** Shared server-only pool for Better Auth identity and credential records. */
+export function getMobFlowAuthPool(): Pool {
+  getMobFlowBetterAuth();
+  if (!pool) throw new Error("MobFlow Better Auth database pool is unavailable.");
+  return pool;
+}
