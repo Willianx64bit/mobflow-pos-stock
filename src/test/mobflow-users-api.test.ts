@@ -106,7 +106,7 @@ describe("MobFlow PDV user lifecycle across operational and Auth databases", () 
     const definition = sql.slice(start, end);
     expect(definition).toContain("WHERE account_id = p_account_id AND username = p_username");
     expect(definition.match(/WHERE username = p_username AND cnpj = manager_cnpj/g)).toHaveLength(2);
-    expect(definition).not.toMatch(/WHERE username = p_username(?:\s|;)/);
+    expect(definition).not.toMatch(/WHERE username = p_username\s*(?:LIMIT\b|;|$)/);
     expect(definition).not.toContain("allowed_company");
   });
 
