@@ -415,3 +415,15 @@ A leitura do código Admin da branch `production` confirmou a separação real:
 Portanto, o destino `MOBFLOW_DATA_DATABASE_URL` precisa ter schema operacional, tabelas de billing/auditoria e funções `admin_internal` compatíveis. O banco PDV Production está vazio; as roles `mobflow_admin_data_prod`/PDV/signup existem, mas nenhuma tem grants de tabela e não há role `mobflow_api` criada ali. O papel Admin não é ainda utilizável, mesmo que o URL esteja preenchido.
 
 No Auth Production, o runtime Better Auth usa `mobflow_admin_auth_runtime`; atualmente esse papel tem CRUD em tabelas centrais Better Auth e rate-limit, mas também permissões excessivas de UPDATE/DELETE em eventos de autenticação/login. O papel `mobflow_admin_auth_cutover` é ainda mais amplo. O URL efetivo da Vercel não foi revelado, então confirmar qual login role foi usado antes de qualquer teste.
+
+
+### Auditoria específica das funções de exclusão Admin
+
+As cinco funções `admin_internal` (`begin_company_deletion`, `record_company_deletion_manifest`, `record_company_deletion_r2_result`, `record_company_deletion_failure`, `finalize_company_deletion`) estão como SECURITY DEFINER, owner `mobflow_pdv_test_owner`, search_path fixo `pg_catalog, public, admin_internal`, ACL EXECUTE somente para owner e `mobflow_admin_data_preview`. Todas contêm guard hardcoded para `session_user = 'mobflow_admin_data_preview'`.
+
+O schema `admin_internal` concede USAGE a `mobflow_admin_data_preview` e `mobflow_admin_data_prod`; o segundo recebe isso pela membership em Preview. `mobflow_api` não tem USAGE. A migration Production precisa:
+- criar papel owner NOLOGIN dedicado para as funções;
+- substituir guard por uma identidade Production explícita, sem aceitar papel de Preview;
+- manter as chamadas apenas no backend Admin;
+- conceder USAGE/EXECUTE ao novo papel Admin data, sem conceder CREATE;
+- testar a sequência completa e idempotente de exclusão, incluindo falha parcial R2 e retomada.
