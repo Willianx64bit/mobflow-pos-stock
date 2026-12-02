@@ -167,7 +167,7 @@ describe("MobFlow Better Auth login validation", () => {
     expect(body).toMatchObject({ ok: true, firstManagerLogin: true, profile: { role: "manager" } });
     expect(createCredentialUser).toHaveBeenCalledWith(expect.objectContaining({
       id: expect.any(String),
-      name: "teste.manager",
+      name: "TESTE.MANAGER",
       email: expect.stringContaining("@"),
       passwordHash: expect.any(String),
       now: expect.any(Date),
