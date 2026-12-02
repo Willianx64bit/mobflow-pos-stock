@@ -145,3 +145,13 @@ Consulta somente leitura à branch de ensaio identificou duas sobrecargas de `mo
 - O CI run `46906881242` identificou falha em uma asserção excessivamente ampla do teste de username (ela confundia a cláusula válida com CNPJ com consulta global). A regex foi corrigida no commit `e640583`; novo CI ainda pendente.
 - Auditoria somente leitura dos papéis da DB PDV Production: existem `mobflow_owner`, `mobflow_pdv_prod`, `mobflow_signup_prod` e `mobflow_admin_data_prod`. O owner tem BYPASSRLS e privilégios administrativos, portanto não pode ser runtime. A Production ainda não tem papel `mobflow_api` nem grants de aplicação e o schema está vazio. A composição atual de memberships precisa ser redesenhada/validada antes de migrations ou conexão da aplicação.
 - Nenhuma migration, grant ou alteração de dados foi aplicada à Production.
+
+
+## Verificação complementar — 02/12/2026
+
+- CI da branch: execução `46907063448` (`Integration validation`, run 230) concluída com sucesso. Os passos de testes automatizados e build de produção passaram.
+- A execução associada diretamente ao commit de correção do teste (`e640583`) foi cancelada; a execução seguinte sobre o commit de atualização do manifesto (`7f1a3b9`) é a validação verde considerada nesta auditoria.
+- Banco PDV Production `mobflow_pdv_prod`: consulta somente leitura confirmou 0 tabelas e 0 funções no schema `public`; não há schema operacional instalado.
+- Banco PDV Auth Production `mobflow_pdv_auth`: consulta somente leitura confirmou 0 tabelas públicas e 0 tabelas Better Auth (`user`, `account`, `session`, `verification`); não há schema Auth instalado.
+- A validação CI não substitui ensaio de migração nem comprova conexão/isolamento real entre PDV operacional, Auth e Admin.
+- Nenhuma migração, role, grant, dado ou domínio Production foi alterado nesta verificação.
