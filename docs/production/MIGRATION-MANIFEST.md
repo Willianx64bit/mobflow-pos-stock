@@ -91,3 +91,25 @@ Leitura somente; nenhum grant ou dado foi alterado.
 3. Separar autenticação: nenhum papel de Admin operacional recebe grants sobre as quatro tabelas Better Auth no banco PDV operacional.
 4. Recriar SECURITY DEFINER com owner dedicado, não-login, sem privilégios excessivos, e validar `search_path`, tenant e EXECUTE.
 5. Não replicar memberships com `ADMIN OPTION` em runtime.
+
+
+## Auditoria de RLS — branch de ensaio (02/12/2026)
+
+Consulta somente leitura do catálogo de políticas:
+
+- Tabelas operacionais de vendas, itens, pagamentos, caixa, estoque, catálogo, promoções, fiado e sync possuem políticas tenant-scoped baseadas em `app.account_id` e, em alguns casos, `app.user_id`.
+- `promotion_sync_devices` é a única tabela observada com **FORCE ROW LEVEL SECURITY**; as demais políticas não forçam RLS para owner.
+- `companies` possui políticas Preview para `mobflow_admin_data_preview` com `USING (true)` em SELECT e UPDATE. É acesso global e não deve ser replicado no Admin Production.
+- `profiles` tem política de signup Preview com SELECT `true`; exige remoção/substituição no conjunto Production.
+- `account_allowlist` também tem SELECT `true` para `mobflow_signup_preview`; revisar se o fluxo público realmente precisa leitura global e restringir campos/linhas.
+- `mobflow_subscription_payment_events`, `mobflow_login_audit_events`, `mobflow_auth_security_state`, `mobflow_auth_security_events`, `mobflow_admin_security_access_audit` e `mobflow_realtime_signals` não têm RLS habilitado no catálogo de ensaio. Os grants atuais devem ser tratados como fronteira de segurança; avaliar tenant isolation ou views/funções dedicadas.
+- Better Auth (`user`, `account`, `session`, `verification`) não tem RLS no ensaio. Isso reforça a necessidade de isolamento físico em DB Auth separado e credenciais runtime restritas.
+- `manager_security`, `manager_security_by_account` e `manager_password_recovery_tokens` têm RLS habilitado, mas sem política visível no catálogo; verificar uso de SECURITY DEFINER e confirmar que runtime não precisa de acesso direto.
+- `app_state` mantém RLS por `owner_id = app.account_id`; preservar enquanto fonte de rollback/backfill.
+
+### Bloqueadores de segurança derivados
+
+1. Remover qualquer política Preview que conceda leitura global de `companies`, `profiles` ou `account_allowlist` no ambiente Production.
+2. Desenhar política ou interface restrita para eventos de cobrança/auditoria sem abrir acesso cross-tenant.
+3. Garantir que funções SECURITY DEFINER validem empresa e ator antes de ler tabelas sem RLS.
+4. Testar com duas empresas e dois usuários, incluindo tentativas de leitura, alteração e eventos cruzados; sucesso de login isolado não comprova isolamento RLS.
