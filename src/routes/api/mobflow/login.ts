@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
 import { getNeonPool } from "@/lib/server/neon";
+import { getMobFlowAuthPool } from "@/lib/server/better-auth";
 import {
   checkLoginSecurity,
   recordLoginFailure,
@@ -104,6 +105,7 @@ export async function handleMobFlowLogin(request: Request) {
     );
     let profile = found.rows[0] ?? null;
     let firstManagerLogin = false;
+    let authEmail = "";
 
     if (profile?.account_id) {
       await client.query(
@@ -146,12 +148,24 @@ export async function handleMobFlowLogin(request: Request) {
         );
         firstManagerLogin = securityResult.rows[0]?.first_manager_login === true;
       }
-      const account = await client.query<{ password: string | null }>(
-        "SELECT public.mobflow_get_login_credential($1::uuid) AS password",
-        [profile.id],
-      );
-      if (!account.rows[0]?.password || !(await bcrypt.compare(password, account.rows[0].password))) {
-        deny("Usuário ou senha inválido.");
+      const authClient = await getMobFlowAuthPool().connect();
+      try {
+        const account = await authClient.query<{ password: string | null; email: string }>(
+          `SELECT a.password, u.email
+           FROM public."account" a
+           JOIN public."user" u ON u.id = a."userId"
+           WHERE a."userId" = $1 AND a."accountId" = $1
+             AND a."providerId" = 'credential'
+           LIMIT 1`,
+          [profile.id],
+        );
+        const credential = account.rows[0];
+        if (!credential?.password || !(await bcrypt.compare(password, credential.password))) {
+          deny("Usuário ou senha inválido.");
+        }
+        authEmail = credential.email;
+      } finally {
+        authClient.release();
       }
     } else {
       if (expectedRole !== "manager") deny("Usuário do PDV não encontrado. Cadastre-o primeiro pela gerência da empresa.");
@@ -165,16 +179,27 @@ export async function handleMobFlowLogin(request: Request) {
       const id = randomUUID();
       const now = new Date();
       const hash = await bcrypt.hash(password, 12);
-      await client.query(
-        `INSERT INTO public."user" (id,name,email,"emailVerified","createdAt","updatedAt")
-         VALUES ($1,$2,$3,true,$4,$4)`,
-        [id, username, emailFor(username, id), now],
-      );
-      await client.query(
-        `INSERT INTO public."account" (id,"accountId","providerId","userId",password,"createdAt","updatedAt")
-         VALUES ($1,$1,'credential',$1,$2,$3,$3)`,
-        [id, hash, now],
-      );
+      const authClient = await getMobFlowAuthPool().connect();
+      try {
+        await authClient.query("BEGIN");
+        await authClient.query(
+          `INSERT INTO public."user" (id,name,email,"emailVerified","createdAt","updatedAt")
+           VALUES ($1,$2,$3,true,$4,$4)`,
+          [id, username, emailFor(username, id), now],
+        );
+        await authClient.query(
+          `INSERT INTO public."account" (id,"accountId","providerId","userId",password,"createdAt","updatedAt")
+           VALUES ($1,$1,'credential',$1,$2,$3,$3)`,
+          [id, hash, now],
+        );
+        await authClient.query("COMMIT");
+        authEmail = emailFor(username, id);
+      } catch (authError) {
+        await authClient.query("ROLLBACK").catch(() => undefined);
+        throw authError;
+      } finally {
+        authClient.release();
+      }
       await client.query(
         `INSERT INTO public.profiles (id,username,cnpj,account_id,role,active,display_name,permissions)
          VALUES ($1,$2,$3,$1,'manager',true,$2,$4::jsonb)`,
@@ -184,11 +209,6 @@ export async function handleMobFlowLogin(request: Request) {
       firstManagerLogin = existing.rows.length === 0;
     }
 
-    const authUser = await client.query<{ email: string }>(
-      `SELECT email FROM public."user" WHERE id=$1 LIMIT 1`,
-      [profile.id],
-    );
-    const authEmail = authUser.rows[0]?.email;
     if (!authEmail) deny("Não foi possível localizar a identidade de autenticação deste usuário.", 503);
 
     await recordLoginSuccess(client, request, username, cnpj.length === 14 ? cnpj : undefined);
