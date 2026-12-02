@@ -266,14 +266,17 @@ async function createCompany(body: Record<string, unknown>) {
   const contractedAmount = paymentSettings.contracted_amount;
 
   const client = await getSignupPool().connect();
+  const authClient = await getMobFlowAuthPool().connect();
+  let authCommitted = false;
+  let authUserId: string | null = null;
   try {
     await client.query("BEGIN");
     const duplicates = await client.query(
       `SELECT
         EXISTS(SELECT 1 FROM public.companies WHERE cnpj=$1) AS cnpj_exists,
         EXISTS(SELECT 1 FROM public.companies WHERE lower(email)=lower($2)) AS email_exists,
-        EXISTS(SELECT 1 FROM public.profiles WHERE username=$3) AS username_exists,
-        EXISTS(SELECT 1 FROM public.account_allowlist WHERE username=$3) AS allowlist_exists`,
+        EXISTS(SELECT 1 FROM public.profiles WHERE username=$3 AND cnpj=$1) AS username_exists,
+        EXISTS(SELECT 1 FROM public.account_allowlist WHERE username=$3 AND cnpj=$1) AS allowlist_exists`,
       [cnpj, email, username],
     );
     const duplicate = duplicates.rows[0];
@@ -287,12 +290,14 @@ async function createCompany(body: Record<string, unknown>) {
     // Set tenant context before inserting profiles, companies and initial state.
     await client.query("SELECT set_config('app.account_id', $1, true)", [id]);
     const passwordHash = await bcrypt.hash(password, 12);
-    await client.query(
+    authUserId = id;
+    await authClient.query("BEGIN");
+    await authClient.query(
       `INSERT INTO public."user" (id,name,email,"emailVerified","createdAt","updatedAt")
        VALUES ($1,$2,$3,true,$4,$4)`,
-      [id, username, authEmail(username), now],
+      [id, username, authEmail(username, id), now],
     );
-    await client.query(
+    await authClient.query(
       `INSERT INTO public."account" (id,"accountId","providerId","userId",password,"createdAt","updatedAt")
        VALUES ($1,$1,'credential',$1,$2,$3,$3)`,
       [id, passwordHash, now],
@@ -326,6 +331,8 @@ async function createCompany(body: Record<string, unknown>) {
       "INSERT INTO public.app_state (owner_id,state,updated_at) VALUES ($1,$2::jsonb,now())",
       [id, JSON.stringify(initialState)],
     );
+    await authClient.query("COMMIT");
+    authCommitted = true;
     await client.query("COMMIT");
 
     const pixCopyPaste = buildPixPayload(
@@ -350,7 +357,14 @@ async function createCompany(body: Record<string, unknown>) {
       message: "Cadastro criado com acesso de gerente. Aguarde a aprovação manual do pagamento.",
     }, { status: 201 });
   } catch (error) {
+    await authClient.query("ROLLBACK").catch(() => undefined);
     await client.query("ROLLBACK").catch(() => undefined);
+    if (authCommitted && authUserId) {
+      await authClient.query("BEGIN").catch(() => undefined);
+      await authClient.query(`DELETE FROM public."account" WHERE "userId"=$1`, [authUserId]).catch(() => undefined);
+      await authClient.query(`DELETE FROM public."user" WHERE id=$1`, [authUserId]).catch(() => undefined);
+      await authClient.query("COMMIT").catch(() => undefined);
+    }
     // Temporary, non-sensitive diagnostics: identify the exact database role used by this Preview route.
     try {
       const identity = await client.query<{ database_name: string; role_name: string }>(
@@ -364,6 +378,7 @@ async function createCompany(body: Record<string, unknown>) {
     console.error("[MobFlow company signup]", error instanceof Error ? error.message : "unknown error");
     return errorResponse("Não foi possível concluir o cadastro agora.", 500);
   } finally {
+    authClient.release();
     client.release();
   }
 }
