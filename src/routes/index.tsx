@@ -21,6 +21,18 @@ const PAYMENTS: Payment[] = ["Dinheiro", "Cartão", "Pix", "Fiado"];
 
 function PDV() {
   const products = useStore((s) => s.products);
+  const [desktopOffline, setDesktopOffline] = useState(() => isOfflineMode());
+  useEffect(() => {
+    const refreshOfflineState = () => setDesktopOffline(isOfflineMode());
+    window.addEventListener("mobflow-offline-state-changed", refreshOfflineState);
+    window.addEventListener("online", refreshOfflineState);
+    window.addEventListener("offline", refreshOfflineState);
+    return () => {
+      window.removeEventListener("mobflow-offline-state-changed", refreshOfflineState);
+      window.removeEventListener("online", refreshOfflineState);
+      window.removeEventListener("offline", refreshOfflineState);
+    };
+  }, []);
   const sellableProducts = useMemo(() => products.filter((product) => Number.isFinite(product.price) && product.price > 0.01), [products]);
   const barcodeIndex = useMemo(() => {
     const index = new Map<string, Product>();
@@ -201,7 +213,7 @@ function PDV() {
   const [searchingRemote, setSearchingRemote] = useState(false);
   useEffect(() => {
     const term = q.trim();
-    if (term.length < 2 || isOfflineMode() || (typeof navigator !== "undefined" && !navigator.onLine)) {
+    if (term.length < 2 || desktopOffline || (typeof navigator !== "undefined" && !navigator.onLine)) {
       setRemoteSearch(null);
       setSearchingRemote(false);
       setLocalFallbackEnabled(true);
@@ -223,7 +235,7 @@ function PDV() {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [q]);
+  }, [q, desktopOffline]);
   const results = q.trim().length === 1 ? [] : remoteSearch?.query === q.trim() ? remoteSearch.products : localResults;
 
   const lines = cart.map((c) => ({ ...c, p: products.find((p) => p.id === c.productId)! })).filter((l) => l.p);
