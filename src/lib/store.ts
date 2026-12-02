@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { subscribeToTenantEvents } from "@/lib/neon-realtime";
 import { SyncOutbox, createSyncCommand, pullSyncEvents, runIncrementalSync } from "@/lib/sync-outbox";
 import { applySyncEventsToState, UnsupportedSyncEventError } from "@/lib/sync-event-apply";
+import { readOfflineCatalog, replaceOfflineCatalog } from "@/lib/product-catalog";
 
 export type Product = { id: string; version?: number; active?: boolean; code: string; barcodes?: string[]; ref?: string | undefined; name: string; price: number; cost?: number | undefined; stock: number; minStock: number; category: string; unit: "un" | "kg"; photo?: string | undefined; photoObjectKey?: string | undefined };
 
@@ -64,6 +65,8 @@ const KEY = "mobflow:v1";
 const tenantStateKey = (tenantId: string) => `${KEY}:${tenantId}`;
 let activeStateKey = KEY;
 const OWNER_KEY = "mobflow:owner";
+const OFFLINE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const offlineCacheTimestampKey = (tenantId: string) => `mobflow:last-sync:${tenantId}`;
 const OUTBOX_BACKUP_KEY = "mobflow:sync-outbox-backup";
 const uid = () => Math.random().toString(36).slice(2, 10);
 const currentOperator = () => typeof window !== "undefined" ? sessionStorage.getItem("mobflow-username")?.trim() || undefined : undefined;
@@ -459,6 +462,97 @@ async function callMobFlowApi(path: string, init: RequestInit = {}) {
   return { response, body };
 
 }
+function isDesktopRuntime() {
+  return typeof window !== "undefined" &&
+    typeof (window as Window & { mobflowDesktop?: unknown }).mobflowDesktop !== "undefined";
+}
+
+/**
+ * Downloads a consistent, complete Neon catalog snapshot into a new IndexedDB
+ * generation. The previously committed catalog remains readable if any page
+ * or the final snapshot verification fails.
+ */
+async function refreshDesktopOfflineCatalog(accountId: string): Promise<Product[]> {
+  async function* pages(): AsyncGenerator<Product[]> {
+    let snapshotAt: string | null = null;
+    let cursor: string | null = null;
+    let cursorName: string | null = null;
+    let expectedTotal: number | null = null;
+
+    for (let page = 0; page < 2000; page += 1) {
+      const params = new URLSearchParams({ limit: "500", active: "all", snapshot: snapshotAt ?? "begin" });
+      if (cursor && cursorName !== null) {
+        params.set("cursor", cursor);
+        params.set("cursorName", cursorName);
+      }
+      const result = await callMobFlowApi("/api/mobflow/products?" + params.toString(), { cache: "no-store" });
+      if (!result.response.ok || result.body.ok !== true || !Array.isArray(result.body.products) ||
+          typeof result.body.snapshotAt !== "string") {
+        throw new Error(String(result.body.error ?? "Não foi possível baixar uma página do catálogo completo."));
+      }
+      snapshotAt = result.body.snapshotAt;
+      if (expectedTotal === null) {
+        const total = Number(result.body.total);
+        if (!Number.isSafeInteger(total) || total < 0) throw new Error("O Neon não confirmou a quantidade total de produtos.");
+        expectedTotal = total;
+      }
+
+      const rawProducts = result.body.products as Array<Record<string, unknown>>;
+      const mapped: Product[] = rawProducts.map((raw) => ({
+        id: String(raw.id ?? ""),
+        version: Number(raw.version ?? 1),
+        code: String(raw.code ?? ""),
+        barcodes: Array.isArray(raw.barcodes) ? raw.barcodes.map(String) : [],
+        ref: typeof raw.ref === "string" ? raw.ref : undefined,
+        name: String(raw.name ?? ""),
+        price: Number(raw.price ?? 0),
+        cost: Number(raw.cost ?? 0),
+        stock: Number(raw.stock ?? 0),
+        minStock: Number(raw.minStock ?? 0),
+        category: String(raw.category ?? ""),
+        unit: normalizeProductUnit(raw.unit),
+        active: raw.active !== false,
+        photoObjectKey: typeof raw.photoObjectKey === "string" ? raw.photoObjectKey : undefined,
+      }));
+      if (mapped.some((product) => !product.id || !product.name.trim() ||
+          !Number.isFinite(product.price) || !Number.isFinite(product.stock))) {
+        throw new Error("O catálogo retornou um produto incompleto; a cópia anterior foi preservada.");
+      }
+
+      const hasMore = result.body.hasMore === true;
+      const nextCursor = typeof result.body.nextCursor === "string" ? result.body.nextCursor : null;
+      if (hasMore && (!nextCursor || !mapped.length)) throw new Error("A paginação do catálogo retornou um cursor inválido.");
+      if (!hasMore) {
+        const verifyParams = new URLSearchParams({ limit: "1", active: "all", snapshot: snapshotAt, verify: "true" });
+        const verification = await callMobFlowApi("/api/mobflow/products?" + verifyParams.toString(), { cache: "no-store" });
+        const verifiedTotal = Number(verification.body.verifiedTotal);
+        if (!verification.response.ok || verification.body.ok !== true ||
+            !Number.isSafeInteger(verifiedTotal) || verifiedTotal !== expectedTotal) {
+          throw new Error("A conferência do catálogo no Neon não bateu com a quantidade baixada.");
+        }
+      }
+
+      yield mapped;
+      if (!hasMore) return;
+      cursor = nextCursor;
+      cursorName = String(rawProducts[rawProducts.length - 1]?.name ?? "");
+      if (!cursorName) throw new Error("Não foi possível continuar a paginação do catálogo.");
+    }
+    throw new Error("O catálogo excedeu o limite seguro de páginas; a cópia anterior foi preservada.");
+  }
+
+  await replaceOfflineCatalog(accountId, pages());
+  const cached = await readOfflineCatalog(accountId);
+  if (!cached.hasCatalog || cached.products.length === 0) {
+    throw new Error("O catálogo completo não foi confirmado no armazenamento local.");
+  }
+  return cached.products.map((product) => ({
+    ...product,
+    unit: normalizeProductUnit(product.unit),
+    photo: product.photoObjectKey ? "/api/mobflow/product-photo?productId=" + encodeURIComponent(product.id) : undefined,
+  })) as Product[];
+}
+
 async function loadPrivateData(contactIds: string[] = []) {
   const settingsResult = await callMobFlowApi("/api/mobflow/private-data?kind=settings");
   if (!settingsResult.response.ok || settingsResult.body.ok !== true) throw new Error("Não foi possível recuperar as configurações privadas.");
@@ -1149,8 +1243,18 @@ export async function hydrateStore(preserveCurrentState = false) {
         persistLocalState();
         listeners.forEach((listener) => listener());
       } catch (error) {
-        // Private settings/contacts are secondary; core relational data is already loaded.
+        // Private settings/contacts are secondary on the web; desktop preparation
+        // must not be marked complete unless the full tenant settings are available.
         console.error("[MobFlow Hydration] Private company data could not be loaded:", error);
+        if (isDesktopRuntime()) throw new Error("Não foi possível baixar as configurações e os dados privados da empresa.");
+      }
+
+      if (isDesktopRuntime()) {
+        const products = await refreshDesktopOfflineCatalog(accountId);
+        state = { ...state, products };
+        normalizeState();
+        persistLocalState();
+        listeners.forEach((listener) => listener());
       }
 
       cloudAccountId = accountId;
