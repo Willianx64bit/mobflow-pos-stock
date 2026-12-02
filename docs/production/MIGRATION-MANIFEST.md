@@ -137,3 +137,11 @@ Consulta somente leitura ao catálogo da branch de ensaio `mobflow-historical-re
 ### Achado de segurança — lookup legado de login
 Consulta somente leitura à branch de ensaio identificou duas sobrecargas de `mobflow_find_login_profile`. A versão antiga de um argumento consulta apenas `username`, retorna `account_id`/CNPJ de qualquer empresa correspondente e também concede EXECUTE a `mobflow_api`. A rota atual de login chama a versão de dois argumentos (username + CNPJ). O catálogo não mostrou dependências SQL dessa versão antiga.
 **Correção proposta no código de migração (ainda não aplicada ao banco):** remover `mobflow_find_login_profile(text)` durante a migração de ciclo de vida; adicionar teste para impedir regressão. O ensaio deve confirmar que a sobrecarga de dois argumentos continua funcionando e que nenhum chamador legado permanece antes de qualquer aplicação.
+
+
+### Auditoria do lookup de login e papéis da Production — 02/12/2026
+- A rota `src/routes/api/mobflow/login.ts` chama explicitamente `mobflow_find_login_profile($1, $2)` com username + CNPJ.
+- Na branch de ensaio existe também a sobrecarga legada `mobflow_find_login_profile(text)`, que consulta só username e retorna perfil/empresa; `mobflow_api` tem EXECUTE nela. Não foram encontradas dependências SQL no catálogo. A migration agora prevê removê-la antes da nova implantação.
+- O CI run `46906881242` identificou falha em uma asserção excessivamente ampla do teste de username (ela confundia a cláusula válida com CNPJ com consulta global). A regex foi corrigida no commit `e640583`; novo CI ainda pendente.
+- Auditoria somente leitura dos papéis da DB PDV Production: existem `mobflow_owner`, `mobflow_pdv_prod`, `mobflow_signup_prod` e `mobflow_admin_data_prod`. O owner tem BYPASSRLS e privilégios administrativos, portanto não pode ser runtime. A Production ainda não tem papel `mobflow_api` nem grants de aplicação e o schema está vazio. A composição atual de memberships precisa ser redesenhada/validada antes de migrations ou conexão da aplicação.
+- Nenhuma migration, grant ou alteração de dados foi aplicada à Production.
