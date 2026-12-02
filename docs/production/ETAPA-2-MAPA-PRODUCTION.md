@@ -212,3 +212,16 @@ As flags relacionais/incrementais devem permanecer desativadas até schema, back
 ### Conteúdo da base de importação de autenticação
 
 A consulta agregada na base de ensaio `mobflow_auth_import_rehearsal` encontrou 5 usuários Better Auth, 5 contas, 2 sessões, 4 perfis e 2 empresas. Tratar essa base como conjunto de ensaio com possíveis credenciais/hash importados; não copiar para Auth Production nem usar como origem de usuários sem reconciliação e autorização de migração.
+
+
+## 12. Bloqueio de segurança — papel Admin Production no ensaio
+
+A leitura das permissões da branch histórica revelou que o papel de ensaio `mobflow_admin_data_prod` não é um modelo seguro para reutilização:
+- É login role sem SUPERUSER e sem BYPASSRLS, mas é membro de `mobflow_admin_data_preview`; portanto herda todas as permissões desse papel Preview, inclusive grants que não pertencem ao plano mínimo de acesso Admin Production.
+- Os grants diretos de `mobflow_admin_data_prod` são poucos, mas a herança concede também os grants de `mobflow_admin_data_preview`. Não usar a membership como atalho.
+- As policies RLS de `companies` concedem SELECT/UPDATE sem filtro apenas a `mobflow_admin_data_preview`. Um novo papel Production precisa de policy explícita própria, sem BYPASSRLS.
+- As cinco funções SECURITY DEFINER em `admin_internal` (`begin_company_deletion`, `record_company_deletion_manifest`, `record_company_deletion_r2_result`, `record_company_deletion_failure`, `finalize_company_deletion`) verificam `session_user = 'mobflow_admin_data_preview'`. A consulta do catálogo confirmou o guard nas cinco funções.
+- Logo, conceder EXECUTE a um novo papel não basta: a função rejeitará a sessão se o login for `mobflow_admin_data_prod` ou outro papel Production. O guard precisa ser atualizado para a identidade runtime Production aprovada.
+- As migrations Admin `0001`, `0002` e `0004` também fixam o owner `mobflow_pdv_test_owner` e o nome Preview. Devem ser parametrizadas/adaptadas para o owner e runtime Production, sem usar o papel Preview como herança.
+
+Desenho recomendado para revisão (não aplicado): criar um papel Admin data runtime independente, sem membership em `mobflow_api` ou `mobflow_admin_data_preview`, sem BYPASSRLS, com grants somente em empresas/cobrança/auditoria e EXECUTE nas funções de exclusão após atualizar o guard. O runtime de autenticação continua no banco Admin Auth separado.
