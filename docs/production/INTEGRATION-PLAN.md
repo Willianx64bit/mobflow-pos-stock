@@ -163,3 +163,20 @@ Validação do commit `26087df`:
 - Vercel Preview correspondente: deployment READY.
 - PR #41 continua aberto/draft/sem merge; Production não foi publicada.
 - O EXE ainda não foi recompilado com esta alteração; a validação de runtime Windows offline fica para a etapa de build dedicado após o conjunto de integrações.
+
+
+## Continuação da integração — busca persistente do catálogo offline (02/12/2026)
+
+Integração seletiva do mecanismo de busca que já existia na branch desktop:
+- `flexsearch@0.8.212` adicionado em `package.json` e `bun.lock`.
+- `src/lib/offline-search-engine.ts`: índice IndexedDB por empresa, fingerprint para validar cache, rebuild em lotes de 500 e aplicação incremental de deltas.
+- `src/lib/product-search.ts` e `src/lib/product-search.worker.ts`: cliente worker dedicado, busca sem acentos, códigos de barras, nomes e categorias; worker mantém indexação fora da thread do PDV.
+- `src/routes/index.tsx`: busca persistente em offline, fallback local limitado a 50 resultados e mantém pesquisa remota quando online.
+- `src/lib/store.ts`: atualiza o índice local nas mudanças do catálogo e eventos incrementais, sem substituir o store inteiro.
+- `src/test/product-search.test.ts`: testes da busca local e do índice de códigos.
+
+Validação da revisão atual da branch (commit `53f21f8`, que também contém ajustes paralelos de autenticação):
+- GitHub Actions `Integration validation #153`: testes automatizados passaram e build de produção passou.
+- Vercel Preview correspondente: READY.
+- O teste persistente de IndexedDB/FlexSearch ainda não está no conjunto da validação da branch; o build e os testes de busca local passaram. Validar a persistência no smoke test Windows dedicado antes do EXE candidato.
+- PR #41 permanece draft e sem merge. Nenhuma publicação Production.
