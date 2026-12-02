@@ -180,3 +180,17 @@ Consulta somente leitura à branch de ensaio identificou duas sobrecargas de `mo
 2. Montar manifestos e checksums SHA-256 por destino (PDV operacional, PDV Auth, Admin operacional compartilhado).
 3. Ensaiar cada migração candidata em branch temporário, validar RLS, owners, grants, SECURITY DEFINER, sequências e rollback.
 4. Só depois preparar as migrações de Production; nenhuma alteração de schema/roles/grants foi feita nesta auditoria.
+
+
+## Revisão da cadeia-base e dependências — 02/12/2026
+
+- `0001_initial_schema.sql` declara expressamente ser uma baseline **somente de teste**, derivada do catálogo Supabase. Ela assume Supabase Auth externo, perfis/IDs no modelo anterior e contexto de sessão definido pela API. Não é baseline Production pronta para o novo split Better Auth.
+- A baseline inicial cria `profiles.username` globalmente único e `account_allowlist.username` como PK simples. A migração `20261115_company_scoped_pdv_usernames.sql` altera esses contratos para escopo por empresa/CNPJ; a sequência deve garantir que a versão final seja aplicada antes de qualquer carga/backfill de usuários.
+- `0001` habilita RLS em sete tabelas, mas cria políticas somente para leitura de `profiles` e operações de `app_state`; os acessos de escrita e tabelas auxiliares dependem de migrações/funções posteriores. Não tratar a baseline isoladamente como funcional.
+- `0002_neon_auth_identity_links.sql` cria ponte para Neon Managed Auth. Como o destino atual usa Better Auth separado, essa migração é condicional e não deve ser aplicada sem decisão explícita sobre a ponte de identidade.
+- `0003_runtime_role_and_auth_subject_policy.sql` cria/usa `mobflow_api`, concede associação ao usuário de migração corrente e pressupõe `auth_identity_links`; revisar a semântica de role membership para Neon Production, não copiar grants/associações automaticamente.
+- `0004_better_auth_core_schema.sql` é o schema Better Auth mínimo, sem grants de runtime. A aplicação exige um papel dedicado com privilégios necessários às operações reais, nunca o owner/BYPASSRLS.
+- `0005_incremental_sync_foundation.sql` depende de `profiles` e `mobflow_api`; políticas RLS usam `app.account_id` e `app.user_id`. Deve ser ensaiada depois da baseline operacional final e da definição dos papéis.
+- `0006_realtime_signal_without_rls.sql` introduz exceção deliberada sem RLS em `mobflow_realtime_signals`; o isolamento depende de a tabela ser acessada exclusivamente por backend com consulta selada e parâmetros derivados da sessão autenticada. Testar acesso direto, grants e queries de assinatura.
+- `0007_realtime_signal_automatic_only.sql` substitui a função de append e depende de counters, events e realtime signals. Aplicar somente após 0005 e 0006, validando idempotência e ausência de notificação para eventos manuais.
+- Resultado: não existe hoje uma sequência Production linear aprovada. O trabalho necessário é produzir uma baseline limpa para o modelo Better Auth + banco operacional separado, mapear dependências e ensaiar em branch temporário descartável. Não executar a pasta inteira por ordem lexical.
