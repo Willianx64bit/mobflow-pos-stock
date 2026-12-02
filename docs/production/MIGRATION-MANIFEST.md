@@ -228,3 +228,21 @@ O inventário de volume de 06/11/2026 em `docs/migration/10-production-volume-ba
 O projeto Supabase PDV `ezkwubdpblqkdfampopa` está atualmente `INACTIVE`; a consulta ao projeto confirmou o estado, mas não permitiu validar novamente as contagens de origem. Não restaurar/reativar o projeto sem decisão específica. Até obter uma fonte histórica legível (backup/export autorizado ou restauração controlada), a identidade da empresa antiga e a completude dos dados permanecem **não comprovadas**.
 
 Regra de cutover: não promover esta base como substituta da Production antiga enquanto não houver reconciliação por empresa/tenant e contagens por domínio (usuários, produtos, vendas, itens, pagamentos, caixa, estoque, recebíveis e app_state), com checksums/relatório de importação e teste de login da empresa preservada.
+
+
+## Divergência crítica entre relatório de backfill e estado atual do Neon — 02/12/2026
+
+O documento histórico `docs/migration/96-real-backfill-and-automatic-event-contract.md` afirma que o backfill real foi concluído em `mobflow_pdv_real_backfill`, com 2 empresas, 7 perfis, 2 snapshots e os domínios relacionais preenchidos. A consulta read-only atual no mesmo projeto/branch e banco retornou **zero registros em todas as tabelas centrais**: companies, profiles, account_allowlist, app_state, mobflow_legacy_backfill_runs, products, sales, sale_items, sale_payments, cash_sessions, cash_movements, stock_movements, promotions e receivable_payments.
+
+No mesmo branch, `mobflow_pdv_clean_start` contém 1 empresa, 5 perfis, 6 allowlist, 1 app_state, 71.804 produtos, 130 vendas, 158 itens, 144 pagamentos, 10 sessões de caixa, 4 movimentos de caixa, 96.175 movimentos de estoque, 2 promoções e 14 recebimentos de Fiado; `mobflow_legacy_backfill_runs` está vazia.
+
+### Interpretação e bloqueio
+
+- A evidência histórica documentada e o estado atual não coincidem.
+- Não está comprovado se `mobflow_pdv_real_backfill` foi esvaziado/recriado, se o relatório se referia a outra execução/branch, ou se ocorreu alguma alteração posterior.
+- `mobflow_pdv_clean_start` não deve ser tratada como substituta do backfill histórico nem como origem de cutover.
+- Nenhum comando de escrita, limpeza, restauração ou backfill foi executado nesta revalidação.
+
+### Próxima ação segura
+
+Localizar logs/artefatos da execução original do backfill, conferir o histórico de branches/bancos Neon e recuperar uma fonte Supabase legível por backup/export somente após aprovação. Reconciliar os IDs/tenants e os totais de cada domínio antes de qualquer cópia. Não executar novo backfill sobre qualquer banco existente.
