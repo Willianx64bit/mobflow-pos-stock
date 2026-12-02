@@ -219,3 +219,12 @@ A inspeção anterior da branch `mobflow-historical-rehearsal-20261109` consider
 ### Estado atualizado e próximo passo
 
 O bloqueio anterior foi refinado: já existe uma base operacional preenchida para ensaio, mas a procedência dos dados e a equivalência com a empresa antiga ainda não foram comprovadas. O próximo passo seguro é documentar a origem, comparar o schema e os contratos das APIs, e preparar uma cópia descartável dessa base para ensaiar migrações e rollback. Nenhuma linha, schema, role ou variável foi alterada durante esta revalidação.
+
+
+### Comparação com a fotografia histórica do Supabase PDV
+
+O inventário de volume de 06/11/2026 em `docs/migration/10-production-volume-baseline.md` registrou na origem Supabase PDV 2 empresas e 7 perfis. Na leitura atual da base `mobflow_pdv_clean_start` foram encontrados 1 empresa e 5 perfis. As datas e escopos das leituras são diferentes, portanto os números não provam perda nem equivalência, mas mostram que a contagem da base Neon não coincide com a fotografia histórica completa.
+
+O projeto Supabase PDV `ezkwubdpblqkdfampopa` está atualmente `INACTIVE`; a consulta ao projeto confirmou o estado, mas não permitiu validar novamente as contagens de origem. Não restaurar/reativar o projeto sem decisão específica. Até obter uma fonte histórica legível (backup/export autorizado ou restauração controlada), a identidade da empresa antiga e a completude dos dados permanecem **não comprovadas**.
+
+Regra de cutover: não promover esta base como substituta da Production antiga enquanto não houver reconciliação por empresa/tenant e contagens por domínio (usuários, produtos, vendas, itens, pagamentos, caixa, estoque, recebíveis e app_state), com checksums/relatório de importação e teste de login da empresa preservada.
