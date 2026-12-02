@@ -3,6 +3,7 @@ import { subscribeToTenantEvents } from "@/lib/neon-realtime";
 import { SyncOutbox, createSyncCommand, flushSyncOutbox, pullSyncEvents, runIncrementalSync } from "@/lib/sync-outbox";
 import { applySyncEventsToState, UnsupportedSyncEventError } from "@/lib/sync-event-apply";
 import { getOfflineCatalogStatus, readOfflineCatalog, removeOfflineCatalogProduct, replaceOfflineCatalog, upsertOfflineCatalogProducts } from "@/lib/product-catalog";
+import { syncOfflineProductSearchDelta } from "@/lib/product-search";
 
 export type Product = { id: string; version?: number; active?: boolean; code: string; barcodes?: string[]; ref?: string | undefined; name: string; price: number; cost?: number | undefined; stock: number; minStock: number; category: string; unit: "un" | "kg"; photo?: string | undefined; photoObjectKey?: string | undefined };
 
@@ -1559,6 +1560,13 @@ function persistDesktopCatalogDelta(previous: Product[], next: Product[]) {
   const after = new Map(next.map((product) => [product.id, product]));
   const changed = [...after.values()].filter((product) => before.get(product.id) !== product);
   const removed = [...before.keys()].filter((id) => !after.has(id));
+  const searchDeltas = [
+    ...changed.map((product) => {
+      const previous = before.get(product.id);
+      return { ...(previous ? { previous } : {}), next: product };
+    }),
+    ...removed.map((id) => ({ previous: before.get(id)! })),
+  ];
   if (changed.length) {
     void upsertOfflineCatalogProducts(tenantId, changed).catch((error) =>
       console.warn("[MobFlow Catalog] Não foi possível persistir as alterações locais do catálogo:", error)
@@ -1567,6 +1575,11 @@ function persistDesktopCatalogDelta(previous: Product[], next: Product[]) {
   for (const id of removed) {
     void removeOfflineCatalogProduct(tenantId, id).catch((error) =>
       console.warn("[MobFlow Catalog] Não foi possível remover um produto do cache local:", error)
+    );
+  }
+  if (searchDeltas.length) {
+    void syncOfflineProductSearchDelta(tenantId, searchDeltas).catch((error) =>
+      console.warn("[MobFlow Offline Search] Não foi possível atualizar o índice local:", error)
     );
   }
 }
