@@ -180,3 +180,15 @@ Validação da revisão atual da branch (commit `53f21f8`, que também contém a
 - Vercel Preview correspondente: READY.
 - O teste persistente de IndexedDB/FlexSearch ainda não está no conjunto da validação da branch; o build e os testes de busca local passaram. Validar a persistência no smoke test Windows dedicado antes do EXE candidato.
 - PR #41 permanece draft e sem merge. Nenhuma publicação Production.
+
+
+## Revalidação de estado — 2026-12-02 (rodada de continuidade)
+- Comparação GitHub atual: `integration/neon-desktop-production` está 123 commits à frente e 0 atrás de `migration/neon-preparation`. O número anterior de 55/68 commits estava desatualizado.
+- Comparação Admin atual: `migration/neon-preparation` está 195 commits à frente e 0 atrás de `main`; a promoção segue bloqueada até validação de banco, Auth e R2.
+- GitHub Actions no commit `a9e24e8783e61c1da1492374923a2bef45190ce1`: `Integration validation` concluído com sucesso (run 46899947364).
+- Projetos Vercel novos consultados novamente: Admin e PDV continuam com zero deployments. Não estão operacionais.
+- Neon PDV Operational Production (`mobflow_pdv_prod`) consultado read-only: zero tabelas públicas de aplicação; conexão administrativa observada como `mobflow_owner`. Não configurar a aplicação com essa conexão.
+- Neon PDV Auth Production (`mobflow_pdv_auth`) consultado read-only: zero tabelas públicas de aplicação; conexão observada como `mobflow_auth`. Schema e runtime ainda precisam ser preparados.
+- Inspeção estática atual do fluxo Fiado no desktop: o domínio `receivables` cria comando com idempotency key; tenta sessão autenticada e POST transacional antes de fallback offline; só grava em IndexedDB após falha de transporte; a interface aguarda `confirmLastDomainCommand()` antes de atualizar o saldo local. A API transacional valida tenant, venda Fiado concluída, saldo, forma e idempotência.
+- Limitação remanescente: inspeção estática não substitui teste integrado com Electron, Neon e retomada online. Fiado offline ainda não está aprovado para Production.
+- Nenhum deployment, migration, alteração de dados, variável, domínio ou alias foi realizado nesta rodada.
