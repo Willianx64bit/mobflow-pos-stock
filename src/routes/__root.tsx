@@ -201,6 +201,7 @@ function RootComponent() {
   const [preparationMessage, setPreparationMessage] = useState("Validando acesso da empresa...");
   const [authenticated, setAuthenticated] = useState(false);
   const [userLoginRequired, setUserLoginRequired] = useState(false);
+  const isDesktopApp = typeof window !== "undefined" && Boolean(window.mobflowDesktop);
 
   const prepareDesktopShellCache = async () => {
     if (!window.mobflowDesktop) return;
@@ -394,7 +395,7 @@ function RootComponent() {
 
   if (checkingSession) {
     const savedDarkTheme = typeof window !== "undefined" && localStorage.getItem("mobflow-theme") === "dark";
-    return <div className={`${savedDarkTheme ? "dark " : ""}min-h-screen bg-background grid place-items-center px-6`}><div className="w-full max-w-sm text-center">{window.mobflowDesktop && <img src="/mobflow-logo.svg" alt="MobFlow" className="mx-auto mb-8 h-auto w-44 object-contain" />}<div className="mx-auto mb-4 h-1.5 w-full overflow-hidden rounded-full bg-secondary"><div className="h-full w-2/3 animate-pulse rounded-full bg-primary" /></div><p className="font-mono text-sm text-muted-foreground">{preparationMessage}</p>{window.mobflowDesktop && <p className="mt-2 text-xs text-muted-foreground">Não feche o aplicativo durante a preparação.</p>}</div></div>;
+    return <div className={`${savedDarkTheme ? "dark " : ""}min-h-screen bg-background grid place-items-center px-6`}><div className="w-full max-w-sm text-center">{isDesktopApp && <img src="/mobflow-logo.svg" alt="MobFlow" className="mx-auto mb-8 h-auto w-44 object-contain" />}<div className="mx-auto mb-4 h-1.5 w-full overflow-hidden rounded-full bg-secondary"><div className="h-full w-2/3 animate-pulse rounded-full bg-primary" /></div><p className="font-mono text-sm text-muted-foreground">{preparationMessage}</p>{isDesktopApp && <p className="mt-2 text-xs text-muted-foreground">Não feche o aplicativo durante a preparação.</p>}</div></div>;
   }
 
   // Páginas públicas precisam funcionar sem sessão para divulgação e recuperação de acesso.
