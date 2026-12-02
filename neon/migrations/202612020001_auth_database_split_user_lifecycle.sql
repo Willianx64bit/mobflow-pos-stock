@@ -20,7 +20,6 @@ SET search_path = pg_catalog, public
 AS $function$
 DECLARE
   manager_cnpj text;
-  allowed_company text;
   allowed_active boolean;
   effective_permissions jsonb := COALESCE(p_permissions, '[]'::jsonb);
 BEGIN
