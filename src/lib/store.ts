@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { subscribeToTenantEvents } from "@/lib/neon-realtime";
 import { SyncOutbox, createSyncCommand, pullSyncEvents, runIncrementalSync } from "@/lib/sync-outbox";
 import { applySyncEventsToState, UnsupportedSyncEventError } from "@/lib/sync-event-apply";
-import { readOfflineCatalog, removeOfflineCatalogProduct, replaceOfflineCatalog, upsertOfflineCatalogProducts } from "@/lib/product-catalog";
+import { getOfflineCatalogStatus, readOfflineCatalog, removeOfflineCatalogProduct, replaceOfflineCatalog, upsertOfflineCatalogProducts } from "@/lib/product-catalog";
 
 export type Product = { id: string; version?: number; active?: boolean; code: string; barcodes?: string[]; ref?: string | undefined; name: string; price: number; cost?: number | undefined; stock: number; minStock: number; category: string; unit: "un" | "kg"; photo?: string | undefined; photoObjectKey?: string | undefined };
 
@@ -65,6 +65,8 @@ const KEY = "mobflow:v1";
 const tenantStateKey = (tenantId: string) => `${KEY}:${tenantId}`;
 let activeStateKey = KEY;
 const OWNER_KEY = "mobflow:owner";
+const OFFLINE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const offlineCacheTimestampKey = (tenantId: string) => `mobflow:last-sync:${tenantId}`;
 const OUTBOX_BACKUP_KEY = "mobflow:sync-outbox-backup";
 const uid = () => Math.random().toString(36).slice(2, 10);
 const currentOperator = () => typeof window !== "undefined" ? sessionStorage.getItem("mobflow-username")?.trim() || undefined : undefined;
@@ -553,6 +555,84 @@ async function refreshDesktopOfflineCatalog(accountId: string): Promise<Product[
     unit: normalizeProductUnit(product.unit),
     photo: product.photoObjectKey ? "/api/mobflow/product-photo?productId=" + encodeURIComponent(product.id) : undefined,
   })) as Product[];
+}
+
+export function isOfflineMode() {
+  if (typeof window === "undefined") return false;
+  return sessionStorage.getItem("mobflow-desktop-offline") === "1" ||
+    (isDesktopRuntime() && !cloudReady);
+}
+
+/** Validate the tenant snapshot and product cache before allowing cold offline startup. */
+export async function verifyDesktopOfflinePreparation(accountId: string) {
+  if (!isDesktopRuntime() || !accountId || localStorage.getItem(OWNER_KEY) !== accountId) {
+    throw new Error("Não foi possível validar a empresa autorizada para o modo offline.");
+  }
+  const raw = localStorage.getItem(tenantStateKey(accountId));
+  if (!raw) throw new Error("Os dados da empresa ainda não foram armazenados neste computador.");
+  let cached: Partial<State>;
+  try { cached = JSON.parse(raw) as Partial<State>; }
+  catch { throw new Error("A cópia local da empresa está inválida. Conecte-se e prepare novamente."); }
+  const catalog = await getOfflineCatalogStatus(accountId).catch(() => ({ count: 0, syncedAt: null, hasCatalog: false }));
+  const requiredArrays: Array<keyof State> = [
+    "sales", "cashSessions", "cashMovements", "stockMovements", "stockAdjustments",
+    "stockWriteoffs", "stockTransfers", "contacts", "conferences", "receiving",
+    "manualExpiries", "promotions", "suppliers",
+  ];
+  if (!catalog.hasCatalog || catalog.count <= 0 ||
+      requiredArrays.some((key) => !Array.isArray(cached[key])) ||
+      !cached.settings || typeof cached.settings.companyName !== "string" ||
+      !cached.settings.companyName.trim() || typeof cached.settings.pixKey !== "string" ||
+      !cached.settings.pixKey.trim()) {
+    throw new Error("Ainda faltam dados essenciais da empresa, do catálogo, do caixa, da chave Pix ou das Operações para liberar o modo offline.");
+  }
+  const syncedAt = Date.parse(localStorage.getItem(offlineCacheTimestampKey(accountId)) ?? "");
+  if (!Number.isFinite(syncedAt) || syncedAt > Date.now() + 60_000 || Date.now() - syncedAt > OFFLINE_CACHE_TTL_MS) {
+    throw new Error("A cópia local está desatualizada há mais de 7 dias. Conecte-se e atualize os dados antes de usar o modo offline.");
+  }
+  return { products: catalog.count, syncedAt };
+}
+
+/** Load only the previously verified tenant cache; never falls back to another company. */
+export async function hydrateStoreOffline(accountId: string) {
+  if (!isDesktopRuntime() || !accountId || localStorage.getItem(OWNER_KEY) !== accountId) {
+    throw new Error("Não existe uma cópia local autorizada para esta empresa neste computador.");
+  }
+  await verifyDesktopOfflinePreparation(accountId);
+  const raw = localStorage.getItem(tenantStateKey(accountId));
+  if (!raw) throw new Error("Esta empresa ainda não possui dados salvos para uso offline.");
+  let cached: State;
+  try { cached = JSON.parse(raw) as State; }
+  catch { throw new Error("A cópia local da empresa está inválida."); }
+
+  stopRealtimeSubscription?.();
+  stopRealtimeSubscription = null;
+  realtimeOwnerId = null;
+  cloudReady = false;
+  cloudAccountId = null;
+  activeStateKey = tenantStateKey(accountId);
+  loaded = true;
+  state = { ...emptyState(), ...cached };
+  const catalog = await readOfflineCatalog(accountId);
+  if (!catalog.hasCatalog || !catalog.products.length) {
+    throw new Error("O catálogo local desta empresa não está disponível.");
+  }
+  state.products = catalog.products.map((product) => ({
+    ...product,
+    unit: normalizeProductUnit(product.unit),
+    photo: product.photoObjectKey ? "/api/mobflow/product-photo?productId=" + encodeURIComponent(product.id) : undefined,
+  })) as Product[];
+  normalizeState();
+  persistLocalState();
+  sessionStorage.setItem("mobflow-desktop-offline", "1");
+  window.dispatchEvent(new Event("mobflow-offline-state-changed"));
+  listeners.forEach((listener) => listener());
+  return {
+    products: state.products.length,
+    sales: state.sales.length,
+    pending: await syncOutbox.pendingCount(accountId),
+    failed: await syncOutbox.failedCount(accountId),
+  };
 }
 
 async function loadPrivateData(contactIds: string[] = []) {
@@ -1257,6 +1337,14 @@ export async function hydrateStore(preserveCurrentState = false) {
         normalizeState();
         persistLocalState();
         listeners.forEach((listener) => listener());
+      }
+
+      if (isDesktopRuntime()) {
+        try {
+          localStorage.setItem(offlineCacheTimestampKey(accountId), new Date().toISOString());
+        } catch {
+          throw new Error("Não foi possível registrar a data da preparação offline.");
+        }
       }
 
       cloudAccountId = accountId;
