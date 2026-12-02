@@ -65,8 +65,6 @@ const KEY = "mobflow:v1";
 const tenantStateKey = (tenantId: string) => `${KEY}:${tenantId}`;
 let activeStateKey = KEY;
 const OWNER_KEY = "mobflow:owner";
-const OFFLINE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const offlineCacheTimestampKey = (tenantId: string) => `mobflow:last-sync:${tenantId}`;
 const OUTBOX_BACKUP_KEY = "mobflow:sync-outbox-backup";
 const uid = () => Math.random().toString(36).slice(2, 10);
 const currentOperator = () => typeof window !== "undefined" ? sessionStorage.getItem("mobflow-username")?.trim() || undefined : undefined;
@@ -478,6 +476,7 @@ async function refreshDesktopOfflineCatalog(accountId: string): Promise<Product[
     let cursor: string | null = null;
     let cursorName: string | null = null;
     let expectedTotal: number | null = null;
+    let downloadedTotal = 0;
 
     for (let page = 0; page < 2000; page += 1) {
       const params = new URLSearchParams({ limit: "500", active: "all", snapshot: snapshotAt ?? "begin" });
@@ -495,6 +494,7 @@ async function refreshDesktopOfflineCatalog(accountId: string): Promise<Product[
         const total = Number(result.body.total);
         if (!Number.isSafeInteger(total) || total < 0) throw new Error("O Neon não confirmou a quantidade total de produtos.");
         expectedTotal = total;
+        if (total === 0) throw new Error("A empresa ainda não possui produtos para preparar o catálogo offline.");
       }
 
       const rawProducts = result.body.products as Array<Record<string, unknown>>;
@@ -519,10 +519,12 @@ async function refreshDesktopOfflineCatalog(accountId: string): Promise<Product[
         throw new Error("O catálogo retornou um produto incompleto; a cópia anterior foi preservada.");
       }
 
+      downloadedTotal += mapped.length;
       const hasMore = result.body.hasMore === true;
       const nextCursor = typeof result.body.nextCursor === "string" ? result.body.nextCursor : null;
       if (hasMore && (!nextCursor || !mapped.length)) throw new Error("A paginação do catálogo retornou um cursor inválido.");
       if (!hasMore) {
+        if (downloadedTotal !== expectedTotal) throw new Error("A quantidade de produtos baixados não confere com a fotografia do Neon.");
         const verifyParams = new URLSearchParams({ limit: "1", active: "all", snapshot: snapshotAt, verify: "true" });
         const verification = await callMobFlowApi("/api/mobflow/products?" + verifyParams.toString(), { cache: "no-store" });
         const verifiedTotal = Number(verification.body.verifiedTotal);
