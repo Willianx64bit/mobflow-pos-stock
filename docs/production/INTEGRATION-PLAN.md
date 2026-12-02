@@ -33,3 +33,15 @@ Não copiar arquivos grandes do desktop por cima da migration sem revisão. Não
 - A API de produtos desktop acrescenta leitura de detalhes/paginação e suporte de imagem com `Buffer`; exige conferir runtime Node/Nitro e configuração de armazenamento R2 antes de incorporar.
 - O workflow Windows usa build local do app, smoke test de inicialização sem internet, validação de rotas profundas e checksum SHA-256. A compilação oficial depende de variáveis GitHub Actions próprias para o endpoint Realtime Production; não configurar com URL Preview.
 - A pesquisa textual do GitHub não retornou hits para Supabase nos branches consultados (a pesquisa indexada cobre o branch padrão, portanto isso NÃO prova ausência de referências). A auditoria Supabase permanece aberta e deve usar varredura completa dos arquivos de cada branch antes de retirar qualquer variável/função.
+
+## Etapa de integração 1 — fila incremental (2026-12-02)
+- Integrado seletivamente em `src/lib/sync-outbox.ts`, sem substituir o arquivo inteiro da branch Neon:
+  - novo domínio `receivables` e rota `/api/mobflow/receivables`;
+  - ordenação monotônica de comandos criados sem timestamp explícito;
+  - reconhecimento de comando somente quando HTTP é sucesso e o corpo contém `ok: true`;
+  - diagnóstico `lastError` no resultado da fila e no resultado agregado de sincronização;
+  - parâmetro `deliveryMode=automatic` explícito e codificado no pull padrão.
+- Preservados os métodos de bootstrap `isBootstrapped/markBootstrapped` e os escopos de cursor já existentes na branch Neon. Isso evita importar a remoção desses contratos que ocorreu na branch desktop.
+- Atualizados testes unitários de `src/test/sync-outbox.test.ts` para o endpoint de recebíveis, ordenação, confirmação explícita, diagnóstico de falha e parâmetro de modo.
+- A API Neon de recebíveis já existe na branch de integração, mas o `store.ts` ainda não está conectado ao novo domínio. O uso offline de recebimentos/fiado continua pendente.
+- Validação: commits registrados na branch. A execução dos testes ainda não foi confirmada nesta etapa; não declarar build/teste aprovado até rodar CI.
