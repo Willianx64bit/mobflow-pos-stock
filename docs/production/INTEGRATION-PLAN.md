@@ -117,3 +117,19 @@ A auditoria anterior foi superada por ports seletivos. Os itens abaixo estão im
 3. Integrar/validar os restantes fluxos de Operações e anexos/documentos offline; alguns anexos continuam online-only.
 4. Compilar EXE com o workflow desktop usando as variáveis Production corretas. Ainda não foi gerado nem publicado novo instalador.
 5. Não apontar o EXE para o novo domínio Production, não alterar os domínios oficiais, não aplicar migrations e não mexer no Supabase até os testes acima e a configuração de Production estarem concluídos.
+
+
+## Runtime Electron local — build de integração concluído (2026-12-02)
+- Copiados seletivamente da branch desktop para a branch de integração os módulos `desktop-wrapper/` (main, preload, local runtime, sessão offline, tela offline, config e testes), `public/mobflow-desktop-sw.js` e o modo SPA local em `vite.config.ts`. O modo SPA só ativa com `MOBFLOW_DESKTOP_BUILD=1`; o build web normal permanece inalterado.
+- Adicionado workflow `.github/workflows/build-mobflow-exe.yml` com branch `integration/neon-desktop-production`. O artefato é nomeado explicitamente como teste de integração e não incorpora URL Realtime nem segredo Production. O `app-config.cjs` continua limitado ao host atual `mobflow-pdv-gestao.vercel.app`; não é o instalador oficial para o novo domínio Production.
+- Primeira tentativa de build EXE detectou `ReferenceError: window is not defined` no `RootComponent` durante o prerender do shell SPA. Corrigido o acesso a `window.mobflowDesktop` no render para ser seguro no SSR; a segunda tentativa passou.
+- Workflow Windows run `46884482046` concluiu com sucesso:
+  - build local SPA e verificação do shell: sucesso;
+  - testes do app: 184 testes em 24 arquivos aprovados;
+  - testes Electron/offline-session: sucesso;
+  - instalador `MobFlow-Setup-1.1.0-x64.exe` gerado e maior que 10 MB;
+  - checksum SHA-256: `05096914825e9aecbee9a04cbe001ad0d861878b2248f1323c7295f652125499`;
+  - instalação silenciosa e duas inicializações Electron consecutivas sem internet: aprovadas, mantendo a mesma origem local;
+  - artefato de teste `mobflow-windows-exe-integration-test-1.1.0` publicado no GitHub Actions, artifact ID `15606575215`, expira em 2027-01-01.
+- Link do run/artefato: https://github.com/Willianx64bit/mobflow-pos-stock/actions/runs/46884482046
+- Isso valida empacotamento e shell local, não a operação real de venda/estoque/fiado offline contra Neon. O artefato é somente teste e não deve substituir o EXE atualmente usado nem ser divulgado como instalador oficial.
