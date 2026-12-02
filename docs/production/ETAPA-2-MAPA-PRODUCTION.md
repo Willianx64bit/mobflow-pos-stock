@@ -127,3 +127,17 @@
 - Foi feita uma correção isolada no código da branch de integração para evitar falha de prerender no build Windows Electron.
 - Foi gerado um EXE de teste e o checksum foi conferido.
 - Preview e Production oficiais permanecem sem troca de domínio.
+
+
+## 10. Recontagem read-only do schema de ensaio
+
+Consulta adicional em `mobflow_pdv_clean_start` (branch histórica, sem escrita):
+- 35 tabelas em todos os schemas (33 em `public` e 2 em `admin_internal`);
+- 104 índices e 434 constraints;
+- 42 funções em `public` e 5 em `admin_internal`;
+- 30 policies RLS;
+- 21 tabelas com RLS habilitado, sendo 1 com FORCE RLS;
+- 0 triggers de usuário;
+- nenhuma tabela de controle de migrations identificada por nomes contendo migration/schema_version/drizzle/prisma.
+
+Os números atuais de índices e constraints (104/434) são maiores que os números do relatório anterior (101/415). Usar esta consulta como fotografia mais recente, mas não inferir histórico de aplicação: sem ledger de migrations, é necessário reconciliar o DDL real com cada arquivo e checksum antes de criar a sequência Production.
