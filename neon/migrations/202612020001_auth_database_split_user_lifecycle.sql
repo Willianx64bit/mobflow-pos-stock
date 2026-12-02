@@ -40,18 +40,17 @@ BEGIN
     RAISE EXCEPTION 'Missing PDV profile data' USING ERRCODE = '22023';
   END IF;
 
-  IF EXISTS (SELECT 1 FROM public.profiles WHERE username = p_username) THEN
-    RAISE EXCEPTION 'PDV username already exists' USING ERRCODE = '23505';
+  IF EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE account_id = p_account_id AND username = p_username
+  ) THEN
+    RAISE EXCEPTION 'PDV username already exists in this company' USING ERRCODE = '23505';
   END IF;
 
-  SELECT cnpj, active INTO allowed_company, allowed_active
+  SELECT active INTO allowed_active
   FROM public.account_allowlist
-  WHERE username = p_username
+  WHERE username = p_username AND cnpj = manager_cnpj
   LIMIT 1;
-
-  IF FOUND AND allowed_company <> manager_cnpj THEN
-    RAISE EXCEPTION 'PDV username belongs to another company' USING ERRCODE = '23505';
-  END IF;
 
   IF NOT EXISTS (
     SELECT 1 FROM public.profiles
@@ -60,13 +59,13 @@ BEGIN
     effective_permissions := effective_permissions || '["Gerência"]'::jsonb;
   END IF;
 
-  IF allowed_company IS NULL THEN
+  IF allowed_active IS NULL THEN
     INSERT INTO public.account_allowlist (username, cnpj, active)
     VALUES (p_username, manager_cnpj, true);
   ELSIF NOT allowed_active THEN
     UPDATE public.account_allowlist
-    SET cnpj = manager_cnpj, active = true
-    WHERE username = p_username;
+    SET active = true
+    WHERE username = p_username AND cnpj = manager_cnpj;
   END IF;
 
   INSERT INTO public.profiles (id, username, cnpj, account_id, role, active, display_name, permissions)
