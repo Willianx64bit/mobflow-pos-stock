@@ -521,3 +521,14 @@ O usuário confirmou que a empresa presente em `mobflow_pdv_clean_start` é a em
 **Destino definido:** manter essa empresa em ambiente/base de teste separado, fora da nova Production, inclusive depois que a nova Production estiver pronta. Não promovê-la, não misturá-la com a empresa antiga de Production e não descartar seus dados. Usar isolamento por tenant e preservar IDs durante os ensaios.
 
 A confirmação do usuário autoriza o uso funcional desses dados para testes; ela não comprova que `mobflow_pdv_real_backfill` foi carregado corretamente e não substitui a reconciliação separada da empresa antiga de Production. Nenhuma escrita foi feita nos bancos nesta atualização.
+
+
+## Atualização de evidências — empresa de teste e backfill histórico (02/12/2026)
+
+- A empresa presente em `mobflow_pdv_clean_start`, com 71.804 produtos, foi confirmada pelo usuário como a empresa que ele utilizava para testes. Ela pode ser usada como massa de validação e deve permanecer separada da Production, inclusive depois do cutover.
+- O destino nomeado no relatório antigo, `mobflow_pdv_real_backfill`, continua com zero registros nas tabelas centrais auditadas.
+- O banco `mobflow_pdv_test` possui 2 empresas, 9 perfis, 4 snapshots e 4 marcadores, mas os marcadores somam apenas 2 produtos, 1 venda e 3 movimentos de estoque. Não confere com os 73 vendas/124 movimentos descritos no relatório de 09/11.
+- Os workflows de CI do commit citado no relatório passaram, porém não contêm artefatos que comprovem a carga de dados.
+- O backfill histórico da empresa antiga permanece não reconciliado. Exigir backup/export autorizado ou artefato original da carga antes de qualquer cutover. Não reativar o Supabase PDV inativo sem autorização.
+
+Esta verificação foi somente leitura; nenhum dado ou configuração foi modificado.
