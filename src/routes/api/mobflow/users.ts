@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import { createHash, randomUUID } from "node:crypto";
 import { DeleteObjectsCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
 import { beginAuthenticatedTransaction, jsonError } from "@/lib/server/mobflow-auth";
+import { createMobFlowCredentialUser, deleteMobFlowCredentialUsers, updateMobFlowCredentialPassword } from "@/lib/server/auth-db";
 import { getNeonPool, releaseTransaction } from "@/lib/server/neon";
 
 const ALLOWED_PERMISSIONS = ["PDV", "Operações", "Conferência", "Validade", "Fiado", "Gerência"];
@@ -110,26 +111,33 @@ async function handleUsers(request: Request) {
 
       const id = randomUUID();
       const passwordHash = await bcrypt.hash(password, 12);
-      const created = await client.query<{ created: boolean }>(
-        `SELECT public.mobflow_create_pdv_user(
-          $1::uuid, $2::uuid, $3::uuid, $4, $5, $6::jsonb, $7, $8
-        ) AS created`,
-        [
-          identity.userId,
-          identity.accountId,
+      let credentialCreated = false;
+      try {
+        await createMobFlowCredentialUser({
           id,
-          username,
-          displayName,
-          JSON.stringify(permissions),
+          name: displayName,
+          email: emailFor(username, identity.accountId),
           passwordHash,
-          emailFor(username, identity.accountId),
-        ],
-      );
-      if (!created.rows[0]?.created) deny("Não foi possível confirmar a criação do usuário.", 500);
-
-      await client.query("COMMIT");
-      transactionOpen = false;
-      return Response.json({ ok: true, userId: id, username });
+        });
+        credentialCreated = true;
+        const created = await client.query<{ created: boolean }>(
+          `SELECT public.mobflow_create_pdv_profile(
+            $1::uuid, $2::uuid, $3::uuid, $4, $5, $6::jsonb
+          ) AS created`,
+          [identity.userId, identity.accountId, id, username, displayName, JSON.stringify(permissions)],
+        );
+        if (!created.rows[0]?.created) deny("Não foi possível confirmar a criação do usuário.", 500);
+        await client.query("COMMIT");
+        transactionOpen = false;
+        return Response.json({ ok: true, userId: id, username });
+      } catch (error) {
+        if (credentialCreated) {
+          await deleteMobFlowCredentialUsers([id]).catch((cleanupError) => {
+            console.error("[MobFlow PDV user auth compensation]", cleanupError instanceof Error ? cleanupError.message : "unknown");
+          });
+        }
+        throw error;
+      }
     }
 
     const managerResult = await client.query<{ cnpj: string }>(
