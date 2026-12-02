@@ -3,6 +3,9 @@
 -- until the split-DB user lifecycle has passed the integration tests.
 BEGIN;
 
+-- Retire the legacy username-only lookup: it can return another company's profile.
+DROP FUNCTION IF EXISTS public.mobflow_find_login_profile(text);
+
 DROP FUNCTION IF EXISTS public.mobflow_create_pdv_user(uuid, uuid, uuid, text, text, jsonb, text, text);
 
 CREATE OR REPLACE FUNCTION public.mobflow_create_pdv_profile(
