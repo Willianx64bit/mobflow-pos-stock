@@ -370,3 +370,36 @@ As sete entradas consultadas têm `search_path=pg_catalog, public`, o que é mel
 - testar acesso cruzado e chamadas não autorizadas.
 
 Esses dados são da branch de ensaio, não uma declaração de que a Production atual contém essas permissões.
+
+
+## 17. Rechecagem dos projetos Vercel/Neon Production — 02/12/2026
+
+A situação mudou desde a fotografia anterior. As consultas continuam sem descriptografar secrets.
+
+### Admin Vercel Production novo
+
+O projeto `mobflow-admin-production` agora tem 8 variáveis no escopo Production: `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `BETTER_AUTH_TRUSTED_ORIGINS`, `MOBFLOW_ADMIN_EMAIL`, `MOBFLOW_AUTH_DATABASE_URL`, `MOBFLOW_DATA_DATABASE_URL`, `CLOUDFLARE_R2_ACCOUNT_ID` e `CLOUDFLARE_R2_BUCKET_NAME`. Os comentários indicam origem temporária nova, Auth na branch `production-cutover` e dados no PDV Production. Os valores efetivos não foram descriptografados; portanto não estão validados.
+
+Ainda faltam `CLOUDFLARE_R2_ACCESS_KEY_ID`, `CLOUDFLARE_R2_SECRET_ACCESS_KEY` e as duas credenciais separadas de exclusão R2. Não há deployment Production nesse projeto.
+
+### PDV Vercel Production novo
+
+O projeto `mobflow-pdv-production` continua com zero variáveis e sem deployment Production.
+
+### PDV Neon Production — roles criadas, mas sem grants
+
+A branch `production` do projeto `mobflow-pdv-prod` agora contém roles `mobflow_pdv_prod`, `mobflow_admin_data_prod` e `mobflow_signup_prod`, além de `mobflow_owner`. As três roles de aplicação são LOGIN, sem SUPERUSER/BYPASSRLS/CREATEDB/CREATEROLE.
+
+Entretanto, o schema `public` continua vazio e a consulta de `information_schema.role_table_grants` não encontrou grants para nenhuma das três roles. Também não existe `mobflow_api` nessa branch ainda. Logo, os nomes/credenciais de papel existem, mas nenhuma conexão da aplicação está operacional. A role owner é BYPASSRLS/CREATEDB/CREATEROLE e não deve ser usada pelo app.
+
+### Admin Auth Production — roles e grants
+
+A branch `production-cutover` tem as mesmas tabelas e contagens agregadas da branch original. Foram encontrados dois papéis candidatos:
+- `mobflow_admin_auth_runtime`: grants CRUD em Better Auth e rate limit; também tem DELETE/UPDATE em tabelas de eventos de login e tentativas, embora os eventos devam ser append-only.
+- `mobflow_admin_auth_cutover`: grants CRUD amplos em todas as tabelas, inclusive auditoria e backup-code events. Não tratar como runtime mínimo.
+
+O comentário da variável Vercel não revela qual papel está no URL. O valor não foi descriptografado. Antes de conectar, identificar o papel efetivo e restringir grants: manter CRUD apenas nas tabelas necessárias ao Better Auth; eventos/auditorias devem preferir INSERT/SELECT, sem UPDATE/DELETE; role de cutover/migração nunca deve ser runtime permanente.
+
+### Resend
+
+A conta conectada continua sem nenhum domínio cadastrado. Não há como habilitar envio de recuperação com remetente próprio até registrar/verificar um domínio e atualizar o remetente no código/configuração.
