@@ -609,7 +609,13 @@ export async function verifyDesktopOfflinePreparation(accountId: string) {
     throw new Error("Ainda faltam dados essenciais da empresa, do catálogo, do caixa, da chave Pix ou das Operações para liberar o modo offline.");
   }
   const syncedAt = Date.parse(localStorage.getItem(offlineCacheTimestampKey(accountId)) ?? "");
-  if (!Number.isFinite(syncedAt) || syncedAt > Date.now() + 60_000 || Date.now() - syncedAt > OFFLINE_CACHE_TTL_MS) {
+  if (!Number.isFinite(syncedAt)) {
+    throw new Error("Não foi possível confirmar uma preparação local recente. Conecte-se e tente novamente.");
+  }
+  if (syncedAt > Date.now() + 60_000) {
+    throw new Error("A data da cópia local está no futuro. Conecte-se e prepare novamente.");
+  }
+  if (Date.now() - syncedAt > OFFLINE_CACHE_TTL_MS) {
     throw new Error("A cópia local está desatualizada há mais de 7 dias. Conecte-se e atualize os dados antes de usar o modo offline.");
   }
   return { products: catalog.count, syncedAt };
