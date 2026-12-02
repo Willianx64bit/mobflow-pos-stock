@@ -482,3 +482,24 @@ Inventário dos nove arquivos SQL em `Willianx64bit/mobflow-will/database/migrat
 - A conexão de leitura usada na consulta operacional foi `mobflow_owner`; não deve ser usada como runtime. A conexão Auth foi `mobflow_auth`; permissões e schema runtime ainda devem ser formalizados.
 - Inspeção estática da branch confirmou que o Fiado desktop já tem chamada transacional de recebíveis, chave idempotente, fallback para outbox após falha de transporte e atualização local somente após confirmação da persistência do comando. O fluxo continua sujeito a testes integrados reais.
 - Esta revalidação não aplicou SQL, não alterou dados, não criou deployments e não tocou nos domínios Preview.
+
+
+## Revalidação de procedência e completude da base histórica — 02/12/2026
+
+A consulta read-only foi aprofundada por banco individual dentro da branch `mobflow-historical-rehearsal-20261109`:
+
+- `mobflow_pdv_clean_start`: 35 tabelas (33 em `public` e 2 em `admin_internal`), 104 índices, 434 constraints, 42 funções em `public`, 5 em `admin_internal`, 30 policies RLS, 21 tabelas com RLS habilitado (1 com FORCE RLS) e zero triggers de usuário.
+- Contagens atuais: 1 empresa, 5 perfis, 71.804 produtos, 130 vendas, 158 itens de venda, 10 sessões de caixa e 96.175 movimentos de estoque.
+- `mobflow_legacy_backfill_runs` está vazia; não existe registro de execução/hash de backfill que prove a origem desses dados.
+- A fotografia histórica do Supabase PDV de 06/11/2026 registrava 2 empresas e 7 perfis. O projeto Supabase PDV está atualmente INACTIVE, então não foi possível refazer a contagem diretamente. Os números não são comparáveis como prova de perda (datas e escopos diferentes), mas também não provam equivalência/completude.
+- A empresa na base Neon foi criada em 12/11/2026; sem reconciliação segura de identidade com a origem, não afirmar que ela é a empresa antiga que deverá continuar operando.
+- `mobflow_pdv_real_backfill` possui o schema relacional, mas as tabelas centrais consultadas estão vazias; reconciliar o documento histórico de backfill com o estado atual antes de usá-la.
+
+### Decisão de preservação
+
+A base `mobflow_pdv_clean_start` é uma referência operacional preenchida, não um destino Production e não uma origem de cutover aprovada. Antes de migrar a empresa antiga, produzir relatório de reconciliação por tenant com IDs estáveis, usuários, produtos, vendas/itens/pagamentos, caixa, estoque, recebíveis, promoções, app_state e arquivos R2. Validar login real em ambiente isolado e preservar hashes/identidades conforme estratégia aprovada. Não copiar ou sobrescrever dados de Production com base apenas em contagens agregadas.
+
+### Revalidação das branches
+
+- Admin: `migration/neon-preparation` e `production` estão idênticas (0 à frente / 0 atrás).
+- PDV: `migration/neon-preparation` e `desktop/exe-fast-export-integrity` continuam divergentes (553 commits exclusivos da desktop e 201 exclusivos da migration). A branch de integração continua sendo a candidata para reconciliação seletiva; não fazer merge automático.
