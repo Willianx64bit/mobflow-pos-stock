@@ -3,6 +3,7 @@ import { DeleteObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client
 import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
 import { getNeonPool, getSignupPool } from "@/lib/server/neon";
+import { getMobFlowAuthPool } from "@/lib/server/better-auth";
 import { enforcePublicRateLimit } from "@/lib/server/auth-security";
 
 const MANAGER_PERMISSIONS = ["PDV", "Conferência", "Validade", "Fiado", "Gerência"];
@@ -34,7 +35,7 @@ function hasValidFileSignature(bytes: Buffer, mimeType: string) {
 
 const cleanDigits = (value: unknown) => String(value ?? "").replace(/\D/g, "");
 const normalizeUsername = (value: unknown) => String(value ?? "").trim().toUpperCase();
-const authEmail = (username: string) => username.toLowerCase().replace(/[^a-z0-9._-]/g, "-") + "@accounts.mobflow.local";
+const authEmail = (username: string, userId: string) => username.toLowerCase().replace(/[^a-z0-9._-]/g, "-") + "-" + userId.replace(/-/g, "") + "@accounts.mobflow.local";
 const tlv = (id: string, value: string) => id + String(value.length).padStart(2, "0") + value;
 
 function crc16(input: string) {
@@ -78,16 +79,18 @@ async function submitPaymentProof(body: Record<string, unknown>) {
   const r2 = getR2Storage();
   if (!r2) return errorResponse("Cloudflare R2 não está configurado neste Preview. O comprovante não foi enviado.", 503);
 
-  const client = await getNeonPool().connect();
+  const client = await getSignupPool().connect();
   let path = "";
   try {
+    await client.query("BEGIN");
     const companyResult = await client.query<{ account_id: string; subscription_status: string }>(
       "SELECT account_id::text,subscription_status FROM public.companies WHERE payment_request_token=$1 LIMIT 1",
       [requestToken],
     );
     const company = companyResult.rows[0];
-    if (!company) return errorResponse("Solicitação não encontrada. Confira o cadastro.", 404);
-    if (company.subscription_status === "active") return errorResponse("Esta conta já está ativa.", 409);
+    if (!company) { await client.query("ROLLBACK"); return errorResponse("Solicitação não encontrada. Confira o cadastro.", 404); }
+    if (company.subscription_status === "active") { await client.query("ROLLBACK"); return errorResponse("Esta conta já está ativa.", 409); }
+    await client.query("SELECT set_config($app.account_id$, $1, true)", [company.account_id]);
 
     const bytes = Buffer.from(base64, "base64");
     if (bytes.byteLength === 0 || bytes.byteLength > 5 * 1024 * 1024) return errorResponse("O comprovante deve ter até 5 MB.");
@@ -113,11 +116,14 @@ async function submitPaymentProof(body: Record<string, unknown>) {
       [requestToken, path],
     );
     if (!update.rowCount) {
+      await client.query("ROLLBACK");
       await r2.client.send(new DeleteObjectCommand({ Bucket: r2.bucket, Key: path })).catch(() => undefined);
       return errorResponse("Não foi possível registrar o comprovante. Confira o status da solicitação.", 409);
     }
+    await client.query("COMMIT");
     return Response.json({ ok: true, message: "Solicitação enviada. Aguarde a análise do administrador." });
   } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
     if (path) await r2.client.send(new DeleteObjectCommand({ Bucket: r2.bucket, Key: path })).catch(() => undefined);
     console.error("[MobFlow payment proof]", error instanceof Error ? error.message : "unknown error");
     return errorResponse("Não foi possível registrar o comprovante agora.", 500);
