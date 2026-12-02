@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { DeleteObjectsCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
 import { beginAuthenticatedTransaction, jsonError } from "@/lib/server/mobflow-auth";
 import { getNeonPool, releaseTransaction } from "@/lib/server/neon";
+import { getMobFlowAuthPool } from "@/lib/server/better-auth";
 
 const ALLOWED_PERMISSIONS = ["PDV", "Operações", "Conferência", "Validade", "Fiado", "Gerência"];
 const DEFAULT_PERMISSIONS = ["PDV", "Operações"];
@@ -61,6 +62,22 @@ async function deleteOperationalR2Objects(tenantId: string) {
 
 const emailFor = (username: string, accountId: string) => `${username.toLowerCase().replace(/[^a-z0-9._-]/g, "-")}-${accountId.replace(/-/g, "")}@accounts.mobflow.local`;
 
+async function revokeAuthUsers(userIds: string[], removeCredentials = true) {
+  if (!userIds.length) return;
+  const authClient = await getMobFlowAuthPool().connect();
+  try {
+    await authClient.query("BEGIN");
+    await authClient.query(`DELETE FROM public."session" WHERE "userId" = ANY($1::text[])`, [userIds]);
+    if (removeCredentials) await authClient.query(`DELETE FROM public."account" WHERE "userId" = ANY($1::text[])`, [userIds]);
+    await authClient.query("COMMIT");
+  } catch (error) {
+    await authClient.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    authClient.release();
+  }
+}
+
 function normalizePermissions(value: unknown) {
   if (!Array.isArray(value)) return [...DEFAULT_PERMISSIONS];
   return [...new Set(value
@@ -110,25 +127,43 @@ async function handleUsers(request: Request) {
 
       const id = randomUUID();
       const passwordHash = await bcrypt.hash(password, 12);
-      const created = await client.query<{ created: boolean }>(
-        `SELECT public.mobflow_create_pdv_user(
-          $1::uuid, $2::uuid, $3::uuid, $4, $5, $6::jsonb, $7, $8
-        ) AS created`,
-        [
-          identity.userId,
-          identity.accountId,
-          id,
-          username,
-          displayName,
-          JSON.stringify(permissions),
-          passwordHash,
-          emailFor(username, identity.accountId),
-        ],
-      );
-      if (!created.rows[0]?.created) deny("Não foi possível confirmar a criação do usuário.", 500);
-
-      await client.query("COMMIT");
-      transactionOpen = false;
+      const authClient = await getMobFlowAuthPool().connect();
+      let authCommitted = false;
+      try {
+        await authClient.query("BEGIN");
+        await authClient.query(
+          `INSERT INTO public."user" (id,name,email,"emailVerified","createdAt","updatedAt")
+           VALUES ($1,$2,$3,true,now(),now())`,
+          [id, displayName, emailFor(username, identity.accountId)],
+        );
+        await authClient.query(
+          `INSERT INTO public."account" (id,"accountId","providerId","userId",password,"createdAt","updatedAt")
+           VALUES ($1,$1,'credential',$1,$2,now(),now())`,
+          [id, passwordHash],
+        );
+        const created = await client.query<{ created: boolean }>(
+          `SELECT public.mobflow_create_pdv_profile(
+            $1::uuid, $2::uuid, $3::uuid, $4, $5, $6::jsonb
+          ) AS created`,
+          [identity.userId, identity.accountId, id, username, displayName, JSON.stringify(permissions)],
+        );
+        if (!created.rows[0]?.created) deny("Não foi possível confirmar a criação do usuário.", 500);
+        await authClient.query("COMMIT");
+        authCommitted = true;
+        await client.query("COMMIT");
+        transactionOpen = false;
+      } catch (createError) {
+        await authClient.query("ROLLBACK").catch(() => undefined);
+        if (authCommitted) {
+          await authClient.query("BEGIN").catch(() => undefined);
+          await authClient.query(`DELETE FROM public."account" WHERE "userId"=$1`, [id]).catch(() => undefined);
+          await authClient.query(`DELETE FROM public."user" WHERE id=$1`, [id]).catch(() => undefined);
+          await authClient.query("COMMIT").catch(() => undefined);
+        }
+        throw createError;
+      } finally {
+        authClient.release();
+      }
       return Response.json({ ok: true, userId: id, username });
     }
 
@@ -180,8 +215,7 @@ async function handleUsers(request: Request) {
       const ids = users.rows.map((user) => user.id);
       await client.query("DELETE FROM public.account_allowlist WHERE cnpj=$1", [managerCnpj]);
       if (ids.length) {
-        await client.query("DELETE FROM public.profiles WHERE id=ANY($1::uuid[])", [ids]);
-        await client.query('DELETE FROM public."user" WHERE id=ANY($1::text[])', [ids]);
+        await client.query("UPDATE public.profiles SET active=false, deleted_at=COALESCE(deleted_at,now()) WHERE id=ANY($1::uuid[])", [ids]);
       }
 
       const verify = await client.query<{ state: Record<string, unknown>; updated_at: string }>(
@@ -216,6 +250,7 @@ async function handleUsers(request: Request) {
 
       await client.query("COMMIT");
       transactionOpen = false;
+      await revokeAuthUsers(ids, true);
       try {
         await deleteOperationalR2Objects(identity.accountId);
       } catch (cleanupError) {
@@ -239,11 +274,11 @@ async function handleUsers(request: Request) {
           "UPDATE public.account_allowlist SET active=false WHERE username=ANY($1::text[]) AND cnpj=$2",
           [usernames, managerCnpj],
         );
-        await client.query("DELETE FROM public.profiles WHERE id=ANY($1::uuid[])", [ids]);
-        await client.query('DELETE FROM public."user" WHERE id=ANY($1::text[])', [ids]);
+        await client.query("UPDATE public.profiles SET active=false, deleted_at=COALESCE(deleted_at,now()) WHERE id=ANY($1::uuid[])", [ids]);
       }
       await client.query("COMMIT");
       transactionOpen = false;
+      await revokeAuthUsers(ids, true);
       return Response.json({ ok: true, deleted: ids.length });
     }
 
@@ -276,6 +311,7 @@ async function handleUsers(request: Request) {
       if (!removed.rows[0]?.deleted) deny("Não foi possível confirmar a exclusão do usuário.", 404);
       await client.query("COMMIT");
       transactionOpen = false;
+      await revokeAuthUsers([userId], true);
       return Response.json({ ok: true });
     }
 
@@ -302,9 +338,11 @@ async function handleUsers(request: Request) {
     }
 
     if (action === "toggle") {
-      await client.query("UPDATE public.profiles SET active=$2 WHERE id=$1", [userId, Boolean(body["active"])]);
+      const active = Boolean(body["active"]);
+      await client.query("UPDATE public.profiles SET active=$2 WHERE id=$1", [userId, active]);
       await client.query("COMMIT");
       transactionOpen = false;
+      if (!active) await revokeAuthUsers([userId], false);
       return Response.json({ ok: true });
     }
 
@@ -312,13 +350,23 @@ async function handleUsers(request: Request) {
       const password = String(body["password"] ?? "");
       if (password.length < 6) deny("A senha precisa ter pelo menos 6 caracteres.");
       const hash = await bcrypt.hash(password, 12);
-      const update = await client.query(
-        `UPDATE public."account" SET password=$2,"updatedAt"=now()
-         WHERE "userId"=$1 AND "providerId"='credential' AND "accountId"=$1`,
-        [userId, hash],
-      );
-      if (!update.rowCount) deny("Não foi possível localizar a credencial deste usuário.", 404);
-      await client.query('DELETE FROM public."session" WHERE "userId"=$1', [userId]);
+      const authClient = await getMobFlowAuthPool().connect();
+      try {
+        await authClient.query("BEGIN");
+        const update = await authClient.query(
+          `UPDATE public."account" SET password=$2,"updatedAt"=now()
+           WHERE "userId"=$1 AND "providerId"='credential' AND "accountId"=$1`,
+          [userId, hash],
+        );
+        if (!update.rowCount) deny("Não foi possível localizar a credencial deste usuário.", 404);
+        await authClient.query(`DELETE FROM public."session" WHERE "userId"=$1`, [userId]);
+        await authClient.query("COMMIT");
+      } catch (authError) {
+        await authClient.query("ROLLBACK").catch(() => undefined);
+        throw authError;
+      } finally {
+        authClient.release();
+      }
       await client.query("COMMIT");
       transactionOpen = false;
       return Response.json({ ok: true });
