@@ -192,3 +192,10 @@ As flags relacionais/incrementais devem permanecer desativadas até schema, back
 - `MOBFLOW_DISPOSABLE_TEST_PROVISIONING_SECRET` é de provisionamento descartável de teste e não deve existir em Production.
 - `GMAIL_SMTP_HOST` e `GMAIL_SMTP_PORT` aparecem em variáveis de Preview antigas; o fluxo atual de recuperação usa Resend, então não presumir que SMTP seja requisito de Production.
 - `MOBFLOW_APP_URL` precisa usar o domínio temporário Production durante os testes, nunca o alias Preview.
+
+
+### Atualização — PDV Auth Production
+
+- O projeto `mobflow-pdv-auth-prod` tem branch `production` em estado `ready`, mas o banco `mobflow_pdv_auth` está com schema `public` vazio.
+- O único papel observado é `mobflow_auth`; não há tabelas Better Auth nem papel runtime separado.
+- Portanto, `MOBFLOW_AUTH_DATABASE_URL` ainda não tem um destino operacional pronto. A migration Better Auth precisa ser revisada/adaptada e ensaiada em branch temporária antes de qualquer aplicação nessa Production.
