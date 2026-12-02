@@ -122,8 +122,11 @@ async function resetRecovery(body: Record<string, unknown>) {
   }
 
   const client = await getNeonPool().connect();
+  const authClient = await getMobFlowAuthPool().connect();
+  let authTransactionOpen = false;
   try {
     await client.query("BEGIN");
+    await client.query("SET LOCAL ROLE mobflow_api");
     const tokenHash = sha256(token);
     const result = await client.query<{
       id: string; account_id: string; expires_at: Date | string; used_at: Date | null;
@@ -151,19 +154,32 @@ async function resetRecovery(body: Record<string, unknown>) {
       return Response.json({ ok: false, error: "Este link já foi usado ou expirou. Solicite um novo link." }, { status: 400 });
     }
 
-    await client.query(
-      `INSERT INTO public.manager_security_by_account (account_id,password_hash,updated_at)
-       VALUES ($1,$2,now())
-       ON CONFLICT (account_id) DO UPDATE SET password_hash=EXCLUDED.password_hash,updated_at=now()`,
-      [recovery.account_id, sha256(password)],
+    await client.query("SELECT set_config('app.account_id',$1,true)", [recovery.account_id]);
+    await client.query("SELECT public.mobflow_set_manager_password_hash($1::uuid,$2)", [recovery.account_id, sha256(password)]);
+    await authClient.query("BEGIN");
+    authTransactionOpen = true;
+    const credential = await authClient.query(
+      `UPDATE public."account" SET password=$2,"updatedAt"=now()
+       WHERE "userId"=$1 AND "accountId"=$1 AND "providerId"='credential'`,
+      [recovery.account_id, await bcrypt.hash(password, 12)],
     );
+    if (!credential.rowCount) {
+      await authClient.query("ROLLBACK"); authTransactionOpen = false;
+      await client.query("ROLLBACK");
+      return Response.json({ ok: false, error: "Não foi possível localizar a credencial da Gerência." }, { status: 404 });
+    }
+    await authClient.query(`DELETE FROM public."session" WHERE "userId"=$1`, [recovery.account_id]);
+    await authClient.query("COMMIT");
+    authTransactionOpen = false;
     await client.query("COMMIT");
     return Response.json({ ok: true, message: "Senha da Gerência alterada. Agora você já pode entrar com a nova senha." });
   } catch (error) {
+    if (authTransactionOpen) await authClient.query("ROLLBACK").catch(() => undefined);
     await client.query("ROLLBACK").catch(() => undefined);
     console.error("[MobFlow recovery reset]", error instanceof Error ? error.message : "unknown error");
     return Response.json({ ok: false, error: "Não foi possível concluir a recuperação agora." }, { status: 500 });
   } finally {
+    authClient.release();
     client.release();
   }
 }
