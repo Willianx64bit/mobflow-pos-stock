@@ -232,3 +232,16 @@ Desenho recomendado para revisão (não aplicado): criar um papel Admin data run
 - O código Admin usa `BETTER_AUTH_SECRET` não só para a sessão Better Auth: também o usa como chave HMAC na validação dos códigos de recuperação 2FA.
 - O Auth Production atual tem 1 usuário e 1 registro two-factor. Trocar o segredo sem plano pode invalidar sessões e quebrar a validação de códigos de recuperação existentes.
 - O novo projeto Vercel Admin está sem variáveis. Antes de ligar o novo projeto ao mesmo banco Auth, decidir de forma segura se o segredo Production atual será preservado ou se haverá rotação com reconfiguração/recuperação 2FA do administrador. Não gerar um segredo novo às cegas nem expor o valor em logs/documentos.
+
+
+### Escopo mínimo candidato do Admin data runtime
+
+A leitura dos SQLs em `api/admin.ts` indica que a conexão `MOBFLOW_DATA_DATABASE_URL` precisa operar principalmente em:
+- `public.companies`: SELECT e UPDATE;
+- `public.admin_billing_settings`: SELECT, INSERT e UPDATE;
+- `public.mobflow_subscription_payment_events`: SELECT e INSERT;
+- `public.mobflow_login_audit_events`: SELECT;
+- `public.mobflow_admin_security_access_audit`: INSERT e privilégio de sequência quando aplicável;
+- schema `admin_internal`: USAGE e EXECUTE somente nas funções de exclusão auditável.
+
+As consultas de usuário/sessão/2FA pertencem a `MOBFLOW_AUTH_DATABASE_URL`, não devem ser herdadas pelo papel Admin data. Validar cada coluna/consulta e os grants de sequência na migration revisada. A policy RLS de `companies` deve autorizar explicitamente esse papel de backend sem conceder BYPASSRLS ou membership em `mobflow_api`.
