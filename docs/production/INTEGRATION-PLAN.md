@@ -25,3 +25,11 @@ Atualizado em 2026-12-02.
 
 ## Regra de segurança
 Não copiar arquivos grandes do desktop por cima da migration sem revisão. Não aplicar migrations `_DRAFT.sql` ou migrations desktop automaticamente. Não configurar domínios/segredos de Production com valores de Preview. Não publicar nem alterar os projetos Preview.
+
+## Verificação adicional de contratos (2026-12-02)
+- A API Neon `/api/mobflow/receivables` existe nas duas branches e compartilha a mesma base transacional/idempotente. A branch desktop ajusta a leitura/retorno do histórico para incluir `idempotency_key`; preservar esse contrato ao reconciliar o estado visual de fiado no `store.ts`.
+- A rota de vendas também compartilha o contrato principal entre as branches.
+- A rota de estoque tem diferenças estruturais mais sensíveis: a branch migration inclui leitura de histórico legado em `app_state`, enquanto a branch desktop remove esse bloco e modifica o shape de entrada. Não copiar a rota desktop inteira sem validar compatibilidade com dados e histórico existentes.
+- A API de produtos desktop acrescenta leitura de detalhes/paginação e suporte de imagem com `Buffer`; exige conferir runtime Node/Nitro e configuração de armazenamento R2 antes de incorporar.
+- O workflow Windows usa build local do app, smoke test de inicialização sem internet, validação de rotas profundas e checksum SHA-256. A compilação oficial depende de variáveis GitHub Actions próprias para o endpoint Realtime Production; não configurar com URL Preview.
+- A pesquisa textual do GitHub não retornou hits para Supabase nos branches consultados (a pesquisa indexada cobre o branch padrão, portanto isso NÃO prova ausência de referências). A auditoria Supabase permanece aberta e deve usar varredura completa dos arquivos de cada branch antes de retirar qualquer variável/função.
