@@ -318,3 +318,26 @@ Inventário dos 31 SQLs encontrados em `neon/migrations/` na branch de integraç
 5. Validar RLS, SECURITY DEFINER, `search_path`, owner, EXECUTE, sequences e grants de cada função; verificar isolamento cruzado de duas empresas.
 6. Executar somente em branch temporária de ensaio; nunca aplicar este inventário diretamente na branch Production.
 7. Criar ledger de migrations com versão, checksum e timestamp apenas depois de reconciliar o estado existente; não registrar retroativamente como aplicada uma migration sem evidência.
+
+
+## 15. Reconciliação inicial do estado real dos bancos de ensaio
+
+A consulta read-only ao branch histórico `mobflow_pdv_clean_start` confirmou que vários objetos de migrations estão presentes, apesar da ausência de ledger. Foram encontrados `mobflow_sync_events`, `mobflow_sync_counters`, `mobflow_realtime_signals`, `mobflow_legacy_backfill_runs`, `mobflow_auth_security_state`, `mobflow_auth_security_events`, `mobflow_login_audit_events`, `mobflow_subscription_payment_events`, `admin_billing_settings`, `auth_identity_links` e `profiles`.
+
+Isso prova presença dos objetos, não qual arquivo/versão os criou. A ordem/estado de aplicação precisa ser reconstruída por comparação de DDL, constraints, policies e definições completas de função.
+
+### Funções e owners ainda presos ao ambiente de ensaio
+
+Na branch histórica, os helpers `mobflow_create_pdv_user`, `mobflow_delete_pdv_user`, `mobflow_find_login_profile`, `mobflow_get_manager_password_hash`, `mobflow_list_pdv_users` e `mobflow_set_manager_password_hash` têm owner `mobflow_pdv_test_owner` e são SECURITY DEFINER. Alguns concedem EXECUTE a `mobflow_admin_data_preview` ou `mobflow_preview_app`; o restante usa `mobflow_api`. `mobflow_append_sync_event` não é SECURITY DEFINER, também tem owner de teste e ACL explícita para `mobflow_api`.
+
+Antes de Production, trocar o owner para role NOLOGIN dedicada de funções, revisar `search_path` fixo em cada SECURITY DEFINER, remover grants Preview e conceder EXECUTE apenas aos runtimes Production. Não conceder ao runtime permissão direta nas tabelas protegidas que os helpers encapsulam.
+
+### Admin Auth — branch adicional encontrada
+
+O projeto `mobflow-admin-auth-prod` agora tem duas branches READY:
+- `production` (primary/default, protegida: não; role de runtime `mobflow_admin_auth_runtime` existe);
+- `production-cutover` (clone da branch `production`, protegida: não; criada em 02/12/2026).
+
+A branch `production-cutover` não é banco independente: é clone com parent LSN da branch `production`. Contagens agregadas nas duas são idênticas no momento da consulta: 1 usuário, 1 conta, 0 sessões, 1 registro 2FA, 0 verificações e 0 eventos/auditorias nas três tabelas de auditoria consultadas. Não expor dados de usuário ou segredo. Nenhuma gravação foi feita.
+
+O clone pode servir como ponto de ensaio de cutover/rotação, mas não está protegido e compartilha a origem lógica da autenticação existente. Antes de usá-lo, definir como voltar, proteger a branch se o plano permitir e testar login/2FA com o administrador autorizado. Não apontar Vercel para ela ainda.
