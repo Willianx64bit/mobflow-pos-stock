@@ -106,7 +106,7 @@
 - Não alterar esse host até a nova Production estar publicada, testada e aprovada.
 - O build de teste 1.1.0 da branch de integração foi gerado com sucesso após corrigir o acesso a `window` durante prerender.
 - O workflow passou build local, testes de fila offline, validação de sessão, geração do instalador, checksum e instalação/inicialização sem internet.
-- Artefato de teste: `MobFlow-Setup-1.1.0-x64.exe`; SHA-256 verificado localmente: `00b8eff435650960c870006268d58f749ce0c75ffa80a364d47dc1f61e8e76e9`.
+- Artefato de teste: `MobFlow-Setup-1.1.0-x64.exe`; SHA-256 verificado localmente: `a0c7b27efd56583e3cdd89203207c6abc498a84da97768cdbc9bea2e1180d67e`.
 - O instalador é test-only e continua apontando para o domínio antigo. Não é release Production nem valida venda real contra o novo banco.
 
 ## 8. Portões obrigatórios antes de Production
