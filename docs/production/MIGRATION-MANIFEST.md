@@ -246,3 +246,17 @@ No mesmo branch, `mobflow_pdv_clean_start` contém 1 empresa, 5 perfis, 6 allowl
 ### Próxima ação segura
 
 Localizar logs/artefatos da execução original do backfill, conferir o histórico de branches/bancos Neon e recuperar uma fonte Supabase legível por backup/export somente após aprovação. Reconciliar os IDs/tenants e os totais de cada domínio antes de qualquer cópia. Não executar novo backfill sobre qualquer banco existente.
+
+
+## Esclarecimento do usuário — classificação da empresa de teste (02/12/2026)
+
+O usuário confirmou expressamente que os 71.804 produtos de `mobflow_pdv_clean_start` pertencem à empresa que ele utilizava para testes. Portanto, essa empresa e seus dados estão autorizados como massa de teste para validar a migração e os fluxos operacionais (catálogo, estoque, vendas, caixa e demais domínios disponíveis).
+
+Regras obrigatórias:
+- Classificar essa empresa como **empresa de teste**, não como a empresa antiga de Production.
+- Aproveitar os dados existentes em ensaios isolados, preservando os registros e IDs; não apagar nem sobrescrever a base de origem.
+- Manter essa empresa fora da nova Production quando a transferência estiver pronta; ela deverá continuar disponível em ambiente/base de teste separado.
+- Não misturar seus registros com a empresa antiga de Production nem com outras empresas/tenants.
+- A reconciliação da empresa antiga de Production continua sendo uma trilha separada e obrigatória.
+
+Este esclarecimento resolve a finalidade dos 71.804 produtos: eles são úteis e autorizados para testes. Não resolve, por si só, a procedência/completude do backfill histórico de `mobflow_pdv_real_backfill`, nem autoriza qualquer escrita, restauração ou deploy.
