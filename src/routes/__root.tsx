@@ -15,8 +15,24 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { mobflowAuthClient } from "@/lib/auth-client";
-import { hydrateStore } from "@/lib/store";
+import { hydrateStore, hydrateStoreOffline, probeDesktopCloudConnectivity, resumeOnlineSync, verifyDesktopOfflinePreparation } from "@/lib/store";
 import { LoginScreen } from "@/components/LoginScreen";
+
+declare global {
+  interface Window {
+    mobflowDesktop?: {
+      retryConnection: () => void;
+      savePdf?: (filename: string) => Promise<boolean>;
+      saveLoginSecret?: (value: { cnpj: string; role: "manager" | "pdv"; username: string; password: string }) => Promise<boolean>;
+      getLoginSecret?: (value: { cnpj: string; role: "manager" | "pdv"; username: string }) => Promise<{ password: string } | null>;
+      clearLoginSecret?: (value: { cnpj: string; role: "manager" | "pdv"; username: string }) => Promise<boolean>;
+      cacheAuthorizedSession?: (session: { accountId: string; role: string; username: string; permissions: string[] }) => Promise<boolean>;
+      getCachedAuthorizedSession?: () => Promise<{ accountId: string; role: string; username: string; permissions: string[]; savedAt: number } | null>;
+      clearCachedAuthorizedSession?: () => Promise<boolean>;
+      verifyLocalRuntime?: () => Promise<boolean>;
+    };
+  }
+}
 
 function NotFoundComponent() {
   return (
@@ -182,87 +198,203 @@ function RootComponent() {
     if (loadingTimer.current) clearTimeout(loadingTimer.current);
   }, []);
   const [checkingSession, setCheckingSession] = useState(true);
+  const [preparationMessage, setPreparationMessage] = useState("Validando acesso da empresa...");
   const [authenticated, setAuthenticated] = useState(false);
   const [userLoginRequired, setUserLoginRequired] = useState(false);
 
+  const prepareDesktopShellCache = async () => {
+    if (!window.mobflowDesktop) return;
+    const ready = await window.mobflowDesktop.verifyLocalRuntime?.();
+    if (ready !== true) throw new Error("A interface local do MobFlow não está íntegra. Reinstale o aplicativo antes de continuar.");
+  };
+  const prepareDesktopOfflineRoutes = async () => {
+    if (!window.mobflowDesktop) return;
+    const ready = await window.mobflowDesktop.verifyLocalRuntime?.();
+    if (ready !== true) throw new Error("Os arquivos locais do MobFlow estão incompletos. Reinstale o aplicativo e tente novamente.");
+  };
+
   useEffect(() => {
     const onAuthChanged = () => { setAuthenticated(false); setUserLoginRequired(false); };
-    const onUserLogout = () => setUserLoginRequired(true);
+    const onUserLogout = () => {
+      setUserLoginRequired(true);
+      sessionStorage.setItem("mobflow-suppress-saved-login", "1");
+      sessionStorage.removeItem("mobflow-desktop-offline");
+      void window.mobflowDesktop?.clearCachedAuthorizedSession?.();
+    };
+    const onOffline = () => {
+      if (!window.mobflowDesktop || !localStorage.getItem("mobflow:owner")) return;
+      void probeDesktopCloudConnectivity().then((connected) => {
+        if (!connected) window.dispatchEvent(new Event("mobflow-offline-state-changed"));
+      });
+    };
+    let reconnecting = false;
+    const onOnline = async () => {
+      if (!window.mobflowDesktop || sessionStorage.getItem("mobflow-desktop-offline") !== "1" || reconnecting) return;
+      reconnecting = true;
+      try {
+        const response = await fetch("/api/mobflow/session-context", {
+          credentials: "same-origin", cache: "no-store",
+          headers: { "x-mobflow-desktop-connectivity-check": "1" },
+        });
+        if (response.status === 401 || response.status === 403) {
+          await window.mobflowDesktop.clearCachedAuthorizedSession?.();
+          sessionStorage.removeItem("mobflow-desktop-offline");
+          localStorage.removeItem("mobflow-authenticated");
+          setAuthenticated(false);
+          setUserLoginRequired(false);
+          return;
+        }
+        if (!response.ok || response.headers.get("x-mobflow-local-proxy-error") === "1") return;
+        const synchronized = await resumeOnlineSync();
+        if (synchronized) {
+          sessionStorage.removeItem("mobflow-desktop-offline");
+          window.dispatchEvent(new Event("mobflow-offline-state-changed"));
+        }
+      } catch {
+        // Mantém a cópia local e tenta novamente na próxima verificação.
+      } finally {
+        reconnecting = false;
+      }
+    };
+    const onFocus = () => {
+      if (window.mobflowDesktop && sessionStorage.getItem("mobflow-desktop-offline") === "1") void onOnline();
+    };
     window.addEventListener("mobflow-auth-changed", onAuthChanged);
     window.addEventListener("mobflow-user-logout", onUserLogout);
-    return () => { window.removeEventListener("mobflow-auth-changed", onAuthChanged); window.removeEventListener("mobflow-user-logout", onUserLogout); };
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("focus", onFocus);
+    const reconnectTimer = window.setInterval(() => {
+      if (!window.mobflowDesktop || reconnecting) return;
+      void probeDesktopCloudConnectivity().then((connected) => {
+        if (connected && sessionStorage.getItem("mobflow-desktop-offline") === "1") void onOnline();
+      });
+    }, 15000);
+    return () => {
+      window.clearInterval(reconnectTimer);
+      window.removeEventListener("mobflow-auth-changed", onAuthChanged);
+      window.removeEventListener("mobflow-user-logout", onUserLogout);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("focus", onFocus);
+    };
   }, []);
 
   useEffect(() => {
     let active = true;
     const bootstrap = async () => {
+      setPreparationMessage(window.mobflowDesktop ? "Preparando o aplicativo..." : "Carregando...");
       try {
-        let profile: { role: string; username: string; active?: boolean; permissions?: unknown } | null = null;
+        let profile: { accountId: string; role: string; username: string; active?: boolean; permissions?: unknown } | null = null;
+        let restoredOffline = false;
 
-        const response = await fetch("/api/mobflow/session-context", { credentials: "same-origin" });
-        if (response.ok) {
-          const body = await response.json();
-          if (body?.ok && body.user) profile = { ...body.user, active: true };
+        if (window.mobflowDesktop) {
+          try {
+            const connectivity = await fetch("/api/mobflow/session-context", {
+              credentials: "same-origin", cache: "no-store",
+              headers: { "x-mobflow-desktop-connectivity-check": "1" },
+            });
+            if (connectivity.headers.get("x-mobflow-local-proxy-error") === "1") {
+              throw new Error("Sem conexão com o servidor remoto; tentando restaurar a sessão local.");
+            }
+            if (connectivity.ok) {
+              const body = await connectivity.json();
+              if (body?.ok && body.user && typeof body.accountId === "string") profile = { ...body.user, accountId: body.accountId, active: true };
+            }
+          } catch {
+            const cached = await window.mobflowDesktop.getCachedAuthorizedSession?.();
+            const permissions = Array.isArray(cached?.permissions) ? cached.permissions : [];
+            if (cached && cached.role === "pdv" &&
+                (permissions.includes("PDV") || permissions.includes("Operações")) &&
+                typeof cached.accountId === "string" && typeof cached.username === "string") {
+              profile = { accountId: cached.accountId, role: cached.role, username: cached.username, permissions, active: true };
+              restoredOffline = true;
+            }
+          }
+        } else {
+          try {
+            const response = await fetch("/api/mobflow/session-context", { credentials: "same-origin" });
+            if (response.ok) {
+              const body = await response.json();
+              if (body?.ok && body.user && typeof body.accountId === "string") profile = { ...body.user, accountId: body.accountId, active: true };
+            }
+          } catch {
+            // Navegadores continuam online-only.
+          }
         }
 
-        if (!profile || profile.active === false || profile.role === "admin") {
-          await mobflowAuthClient.signOut().catch(() => undefined);
+        if (!profile || profile.active === false || profile.role === "admin" ||
+            (restoredOffline && profile.role !== "pdv")) {
+          if (!restoredOffline) await mobflowAuthClient.signOut().catch(() => undefined);
           localStorage.removeItem("mobflow-authenticated");
           sessionStorage.removeItem("mobflow-role");
           sessionStorage.removeItem("mobflow-username");
           sessionStorage.removeItem("mobflow-pdv-authorized");
-          if (active) {
-            setAuthenticated(false);
-            setCheckingSession(false);
-          }
+          sessionStorage.removeItem("mobflow-desktop-offline");
+          if (active) { setAuthenticated(false); setCheckingSession(false); }
           return;
         }
 
         sessionStorage.setItem("mobflow-role", profile.role);
         sessionStorage.setItem("mobflow-username", profile.username);
-        const savedPermissions = Array.isArray(profile.permissions) ? profile.permissions : (profile.role === "manager" ? ["PDV", "Conferência", "Validade", "Fiado", "Gerência"] : ["PDV", "Conferência"]);
-        const normalizedPermissions = Array.from(new Set(savedPermissions.map((permission: string) => permission === "Conferência" ? "Operações" : permission)));
-        sessionStorage.setItem("mobflow-permissions", JSON.stringify(normalizedPermissions));
+        const savedPermissions = Array.isArray(profile.permissions)
+          ? profile.permissions
+          : (profile.role === "manager" ? ["PDV", "Conferência", "Validade", "Fiado", "Gerência"] : ["PDV", "Conferência"]);
+        const permissions = Array.from(new Set(savedPermissions.map((permission: string) => permission === "Conferência" ? "Operações" : permission)));
+        sessionStorage.setItem("mobflow-permissions", JSON.stringify(permissions));
 
-        if (profile.role === "pdv") {
-          sessionStorage.setItem("mobflow-pdv-authorized", "1");
+        if (!restoredOffline && window.mobflowDesktop && profile.role === "pdv") {
+          const cached = await window.mobflowDesktop.cacheAuthorizedSession?.({
+            accountId: profile.accountId, role: profile.role, username: profile.username, permissions,
+          }).catch(() => false);
+          if (cached !== true) throw new Error("Não foi possível renovar a autorização offline deste operador.");
         }
-
+        if (profile.role === "pdv") sessionStorage.setItem("mobflow-pdv-authorized", "1");
         localStorage.setItem("mobflow-authenticated", "1");
-        try {
-          await hydrateStore();
-        } catch (error) {
-          console.error("MobFlow: falha ao carregar os dados da conta", error);
+
+        if (restoredOffline) {
+          setPreparationMessage("Restaurando os dados locais da empresa...");
+          sessionStorage.setItem("mobflow-desktop-offline", "1");
+          await hydrateStoreOffline(profile.accountId);
+        } else {
+          sessionStorage.removeItem("mobflow-desktop-offline");
+          try {
+            if (window.mobflowDesktop) setPreparationMessage("Baixando produtos, estoque, caixa e configurações...");
+            await hydrateStore();
+            if (window.mobflowDesktop && profile.role === "pdv") {
+              setPreparationMessage("Validando os dados armazenados neste computador...");
+              await verifyDesktopOfflinePreparation(profile.accountId);
+              setPreparationMessage("Verificando os arquivos locais do PDV e de Operações...");
+              await prepareDesktopOfflineRoutes();
+            }
+          } catch (error) {
+            console.error("MobFlow: falha ao carregar os dados da conta", error);
+            if (window.mobflowDesktop) throw error;
+          }
         }
 
         if (active) {
           const firstSetupPending = sessionStorage.getItem("mobflow-first-manager-setup") === "1";
           setAuthenticated(true);
-          setUserLoginRequired(profile.role === "manager" && !firstSetupPending);
+          setUserLoginRequired(!restoredOffline && profile.role === "manager" && !firstSetupPending);
           setCheckingSession(false);
-          if (firstSetupPending && profile.role === "manager") {
-            void router.navigate({ to: "/gerencia" });
-          } else if (profile.role === "pdv" && router.state.location.pathname === "/") {
-            const userPermissions = Array.isArray(profile.permissions) ? profile.permissions.map((permission: string) => permission === "Conferência" ? "Operações" : permission) : ["PDV", "Operações"];
-            if (!userPermissions.includes("PDV") && userPermissions.includes("Operações")) void router.navigate({ to: "/operacoes" });
+          if (firstSetupPending && profile.role === "manager") void router.navigate({ to: "/gerencia" });
+          else if (profile.role === "pdv" && router.state.location.pathname === "/") {
+            if (!permissions.includes("PDV") && permissions.includes("Operações")) void router.navigate({ to: "/operacoes" });
           }
         }
       } catch (error) {
         console.error("MobFlow: falha ao inicializar a sessão", error);
-        if (active) {
-          setAuthenticated(false);
-          setCheckingSession(false);
-        }
+        if (active) { setAuthenticated(false); setCheckingSession(false); }
       }
     };
-
     void bootstrap();
     return () => { active = false; };
   }, []);
 
   if (checkingSession) {
     const savedDarkTheme = typeof window !== "undefined" && localStorage.getItem("mobflow-theme") === "dark";
-    return <div className={`${savedDarkTheme ? "dark " : ""}min-h-screen bg-background grid place-items-center`}><div className="font-mono text-sm text-muted-foreground">Carregando...</div></div>;
+    return <div className={`${savedDarkTheme ? "dark " : ""}min-h-screen bg-background grid place-items-center px-6`}><div className="w-full max-w-sm text-center">{window.mobflowDesktop && <img src="/mobflow-logo.svg" alt="MobFlow" className="mx-auto mb-8 h-auto w-44 object-contain" />}<div className="mx-auto mb-4 h-1.5 w-full overflow-hidden rounded-full bg-secondary"><div className="h-full w-2/3 animate-pulse rounded-full bg-primary" /></div><p className="font-mono text-sm text-muted-foreground">{preparationMessage}</p>{window.mobflowDesktop && <p className="mt-2 text-xs text-muted-foreground">Não feche o aplicativo durante a preparação.</p>}</div></div>;
   }
 
   // Páginas públicas precisam funcionar sem sessão para divulgação e recuperação de acesso.
@@ -280,18 +412,36 @@ function RootComponent() {
         mode="empresa"
         onLogin={async (options) => {
           const role = sessionStorage.getItem("mobflow-role");
-          await hydrateStore();
-          setAuthenticated(true);
-          if (options?.firstManagerLogin) {
-            setUserLoginRequired(false);
-            await router.navigate({ to: "/gerencia" });
-          } else {
-            setUserLoginRequired(role === "manager");
-            if (role === "pdv") {
-              let permissions: string[] = [];
-              try { permissions = JSON.parse(sessionStorage.getItem("mobflow-permissions") || "[]"); } catch { permissions = []; }
-              if (!permissions.includes("PDV") && permissions.includes("Operações")) await router.navigate({ to: "/operacoes" });
+          if (window.mobflowDesktop) {
+            setPreparationMessage("Carregando os dados da empresa...");
+            setCheckingSession(true);
+          }
+          try {
+            await prepareDesktopShellCache();
+            await hydrateStore();
+            setAuthenticated(true);
+            if (options?.firstManagerLogin) {
+              setUserLoginRequired(false);
+              await router.navigate({ to: "/gerencia" });
+            } else {
+              setUserLoginRequired(role === "manager");
+              if (role === "pdv") {
+                let permissions: string[] = [];
+                try { permissions = JSON.parse(sessionStorage.getItem("mobflow-permissions") || "[]"); } catch { permissions = []; }
+                if (!permissions.includes("PDV") && permissions.includes("Operações")) await router.navigate({ to: "/operacoes" });
+              }
+              if (window.mobflowDesktop && role === "pdv") {
+                const cached = await window.mobflowDesktop.getCachedAuthorizedSession?.();
+                if (!cached?.accountId) throw new Error("Não foi possível confirmar a autorização offline deste operador.");
+                await verifyDesktopOfflinePreparation(cached.accountId);
+                await prepareDesktopOfflineRoutes();
+              }
             }
+          } catch (error) {
+            setAuthenticated(false);
+            throw error;
+          } finally {
+            if (window.mobflowDesktop) setCheckingSession(false);
           }
         }}
       />
@@ -299,7 +449,23 @@ function RootComponent() {
   }
 
   if (userLoginRequired) {
-    return <LoginScreen mode="pdv" onLogin={() => setUserLoginRequired(false)} />;
+    return <LoginScreen mode="pdv" onLogin={async () => {
+      if (!window.mobflowDesktop) { setUserLoginRequired(false); return; }
+      setPreparationMessage("Baixando os dados necessários para PDV e Operações...");
+      setCheckingSession(true);
+      try {
+        await prepareDesktopShellCache();
+        await hydrateStore();
+        const cached = await window.mobflowDesktop.getCachedAuthorizedSession?.();
+        if (!cached?.accountId) throw new Error("Não foi possível confirmar a autorização offline deste operador.");
+        await verifyDesktopOfflinePreparation(cached.accountId);
+        await prepareDesktopOfflineRoutes();
+        setUserLoginRequired(false);
+      } catch (error) {
+        setPreparationMessage(error instanceof Error ? error.message : "Não foi possível preparar os dados offline.");
+        throw error;
+      } finally { setCheckingSession(false); }
+    }} />;
   }
 
   return (
