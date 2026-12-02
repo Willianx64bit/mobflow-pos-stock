@@ -132,3 +132,8 @@ Consulta somente leitura ao catálogo da branch de ensaio `mobflow-historical-re
 - Commits da rodada: `0b4c104` (teste) e `7076bb2` (SQL).
 - O CI do commit mais recente ainda não foi retornado pelo endpoint de runs; portanto, a correção está registrada, mas não é declarada aprovada.
 - A verificação do catálogo foi somente leitura; nenhum dado ou esquema foi alterado.
+
+
+### Achado de segurança — lookup legado de login
+Consulta somente leitura à branch de ensaio identificou duas sobrecargas de `mobflow_find_login_profile`. A versão antiga de um argumento consulta apenas `username`, retorna `account_id`/CNPJ de qualquer empresa correspondente e também concede EXECUTE a `mobflow_api`. A rota atual de login chama a versão de dois argumentos (username + CNPJ). O catálogo não mostrou dependências SQL dessa versão antiga.
+**Correção proposta no código de migração (ainda não aplicada ao banco):** remover `mobflow_find_login_profile(text)` durante a migração de ciclo de vida; adicionar teste para impedir regressão. O ensaio deve confirmar que a sobrecarga de dois argumentos continua funcionando e que nenhum chamador legado permanece antes de qualquer aplicação.
