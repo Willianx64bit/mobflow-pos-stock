@@ -257,3 +257,64 @@ A leitura dos arquivos SQL atuais confirmou que a pasta não é uma sequência P
 - `20261110040000_reconcile_preview_billing_price.sql` é específica de reconciliação de preço Preview; não executar em Production.
 - A migration `202611260001_soft_delete_pdv_users_with_history.sql` altera funções de exclusão/listagem e owner; revisar o guard e o owner para a identidade Production.
 - A ordem de aplicação deve separar pelo menos três destinos: banco operacional PDV, banco Auth PDV e banco operacional compartilhado com Admin. Cada destino precisa de manifest próprio e checksum. Não executar todos os SQLs por ordem de nome/data.
+
+
+## 14. Manifesto preliminar de migrations — revisão, não execução
+
+Inventário dos 31 SQLs encontrados em `neon/migrations/` na branch de integração. O manifesto abaixo é um mapa de triagem; não é uma ordem de execução e não atesta que algum arquivo foi aplicado.
+
+### Banco operacional PDV (candidato)
+
+| Arquivo | Classificação / dependência |
+|---|---|
+| `0001_initial_schema.sql` | Baseline legado derivado do catálogo Supabase; confirmar se corresponde ao schema atual e separar DDL de dados. |
+| `0002_neon_auth_identity_links.sql` | Operacional; liga subject de auth a perfil MobFlow. |
+| `0003_runtime_role_and_auth_subject_policy.sql` | Operacional; cria `mobflow_api`; exige revisão de owner, role e RLS para Production. |
+| `0005_incremental_sync_foundation.sql` | Aditiva; cria ledger/counters e função de evento; comentário diz NOT YET APPLIED, requer reconciliação do schema antes. |
+| `0006_realtime_signal_without_rls.sql` | Sinal Realtime; depende de `mobflow_sync_events`, counters e função append. |
+| `0007_realtime_signal_automatic_only.sql` | Atualiza função de sinal; depende de 0005/0006. |
+| `20261110130000_fix_login_profile_rls.sql` | Corrige descoberta de perfil; validar função/role de sessão. |
+| `20261110140000_fix_pdv_login_role_permissions.sql` | Preview-specific; trocar referências `mobflow_admin_data_preview` e conferir grants antes de Production. |
+| `20261110160000_manager_password_security_definer.sql` | Operacional; SECURITY DEFINER com owner e guard Preview/Teste. |
+| `20261110173000_create_pdv_user_security_definer.sql` | Operacional; SECURITY DEFINER com owner e guard Preview/Teste. |
+| `202611120001_grant_manager_password_helpers_to_api.sql` | Grants; depende dos helpers e role API finais. |
+| `202611120002_list_pdv_users_with_manager_permission.sql` | Operacional; SECURITY DEFINER e owner Teste. |
+| `202611120003_delete_pdv_user_security_definer.sql` | Operacional; SECURITY DEFINER e owner Teste. |
+| `202611130001_auth_security_state.sql` | Estado de proteção contra abuso; comentários dizem Preview. |
+| `202611130002_login_audit_events.sql` | Auditoria de login; grants e sequências a conferir. |
+| `202611140001_login_audit_altitude.sql` | Aditiva sobre login audit. |
+| `20261115_billing_plan_prices.sql` | Aditiva sobre configuração de preços; validar contrato e defaults. |
+| `20261115_company_scoped_pdv_usernames.sql` | Aditiva; atualiza unicidade e helpers de login/criação. |
+| `20261115_subscription_plan_contract_snapshot.sql` | Aditiva; snapshot do plano/valor de contratação. |
+| `202611260001_soft_delete_pdv_users_with_history.sql` | Atualiza exclusão/listagem; SECURITY DEFINER e owner Teste precisam adaptação. |
+
+### Banco Auth PDV (destino separado)
+
+| Arquivo | Classificação / dependência |
+|---|---|
+| `0004_better_auth_core_schema.sql` | Somente schema Better Auth (`user`, `session`, `account`, `verification`); não aplicar no banco operacional. Criar role runtime dedicado e grants mínimos depois da revisão. |
+
+### Banco compartilhado Admin/PDV (candidato; ainda sem decisão final)
+
+| Arquivo | Classificação / dependência |
+|---|---|
+| `20261107010000_admin_billing_settings.sql` | Tabela de configuração de cobrança compartilhada; verificar se o schema já existe e definir owner/RLS. |
+| `20261115_subscription_payment_events.sql` | Eventos/idempotência de pagamentos; comentário limita à branch Preview; precisa de revisão do Admin API e das políticas. |
+
+### Exclusões / não aplicar como está
+
+- `0006_operational_relational_foundation_DRAFT.sql`, `0007_incremental_sales_cash_event_compatibility_DRAFT.sql`, `0008_app_state_relational_backfill_DRAFT.sql`: DRAFT explícito; fora de qualquer execução automática. Exigem plano de backfill, contagem, reconciliação e rollback.
+- `20261110030000_preview_auth_runtime_permissions.sql`: role `mobflow_api_test`, policies Preview.
+- `20261110040000_reconcile_preview_billing_price.sql`: ajuste explícito de preço Preview.
+- `20261110050000_public_signup_runtime_permissions.sql`, `20261110060000_signup_dedicated_role_grants.sql`, `20261110070000_signup_rls_and_subscription_gate.sql`: policies/roles de signup Preview; reescrever para roles Production e validar fluxo público.
+- `20261107010000_admin_billing_settings.sql` e `20261115_subscription_payment_events.sql` não devem ser considerados compartilhados sem confirmar qual app é owner de cada tabela.
+
+### Condições para transformar este manifesto em migrations Production
+
+1. Capturar DDL atual de cada banco Production vazio e dos bancos de ensaio; gerar diff por objeto, não só contagem.
+2. Para cada SQL candidato, registrar SHA-256, owner, destino, pré-condições, efeitos, validação pós-aplicação e rollback.
+3. Separar os três destinos: PDV operacional, PDV Auth e dados de billing/Admin. Admin Auth é banco próprio e não recebe migrations operacionais.
+4. Remover dependências de `mobflow_pdv_test_owner`, `mobflow_admin_data_preview`, `mobflow_signup_preview` e roles de teste. Definir roles finais sem herança entre Preview/Production.
+5. Validar RLS, SECURITY DEFINER, `search_path`, owner, EXECUTE, sequences e grants de cada função; verificar isolamento cruzado de duas empresas.
+6. Executar somente em branch temporária de ensaio; nunca aplicar este inventário diretamente na branch Production.
+7. Criar ledger de migrations com versão, checksum e timestamp apenas depois de reconciliar o estado existente; não registrar retroativamente como aplicada uma migration sem evidência.
