@@ -133,3 +133,16 @@ A auditoria anterior foi superada por ports seletivos. Os itens abaixo estão im
   - artefato de teste `mobflow-windows-exe-integration-test-1.1.0` publicado no GitHub Actions, artifact ID `15606575215`, expira em 2027-01-01.
 - Link do run/artefato: https://github.com/Willianx64bit/mobflow-pos-stock/actions/runs/46884482046
 - Isso valida empacotamento e shell local, não a operação real de venda/estoque/fiado offline contra Neon. O artefato é somente teste e não deve substituir o EXE atualmente usado nem ser divulgado como instalador oficial.
+
+
+## Atualização de auditoria — 02/12/2026
+
+A contagem anterior de 33 commits à frente era uma fotografia histórica. Na comparação mais recente, a branch `integration/neon-desktop-production` está 62 commits à frente e zero atrás de `migration/neon-preparation` (inclui commits de documentação desta Etapa 2). O PR #41 continua aberto, draft e sem merge.
+
+- O build web/Preview e a validação automatizada do código passaram no commit de código `ac7e0c7`; o Preview correspondente ficou READY.
+- O workflow Windows EXE #408 também passou todas as etapas, incluindo instalação e inicialização local sem internet. O artefato é de teste e não representa release Production.
+- A falha anterior de prerender (`window is not defined`) foi corrigida movendo a detecção do runtime Electron para depois da montagem no cliente.
+- `desktop-wrapper/app-config.cjs` continua fixo em `https://mobflow-pdv-gestao.vercel.app/`; não alterar até a nova Production ser aprovada.
+- A branch de integração não tinha variáveis Vercel Preview específicas na última consulta; build READY não comprova login, Neon ou sincronização real.
+
+O mapa consolidado de Vercel, Neon, Admin, PDV, R2, Resend, Supabase, migrations e variáveis está em [ETAPA-2-MAPA-PRODUCTION.md](./ETAPA-2-MAPA-PRODUCTION.md). Ele registra os bloqueios e a regra de não aplicar migrations nem trocar domínios sem aprovação.
