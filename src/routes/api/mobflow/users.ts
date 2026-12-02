@@ -69,7 +69,7 @@ function normalizePermissions(value: unknown) {
     .map((permission) => permission === "Conferência" ? "Operações" : String(permission)))];
 }
 
-async function handleUsers(request: Request) {
+export async function handleUsers(request: Request) {
   if (process.env["MOBFLOW_AUTH_PROVIDER"] !== "better-auth") {
     return Response.json({ ok: false, error: "Este fluxo ainda não está ativo neste ambiente." }, { status: 503 });
   }
