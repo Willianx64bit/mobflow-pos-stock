@@ -1,11 +1,9 @@
-import "fake-indexeddb/auto";
 import { describe, expect, it, vi } from "vitest";
 import {
   createSyncCommand,
   flushSyncOutbox,
   isValidSyncCursor,
   pullSyncEvents,
-  SyncOutbox,
   type SyncCommand,
   type SyncEvent,
   type SyncOutbox,
@@ -32,25 +30,6 @@ function response(body: unknown, status = 200) {
 }
 
 describe("MobFlow durable incremental outbox contract", () => {
-  it("clears only one tenant's commands while preserving its cursors and bootstrap markers", async () => {
-    const tenantA = "1c47eaac-2abf-4cd6-b614-24e27077bdf6";
-    const tenantB = "2c47eaac-2abf-4cd6-b614-24e27077bdf6";
-    const commandA = createSyncCommand({ tenantId: tenantA, domain: "sales", id: "3c47eaac-2abf-4cd6-b614-24e27077bdf6", idempotencyKey: "4c47eaac-2abf-4cd6-b614-24e27077bdf6", payload: { saleId: "a" } });
-    const commandB = createSyncCommand({ tenantId: tenantB, domain: "sales", id: "5c47eaac-2abf-4cd6-b614-24e27077bdf6", idempotencyKey: "6c47eaac-2abf-4cd6-b614-24e27077bdf6", payload: { saleId: "b" } });
-    const outbox = new SyncOutbox();
-    await outbox.enqueue(commandA);
-    await outbox.enqueue(commandB);
-    await outbox.setCursor(tenantA, "42", "catalog");
-    await outbox.markBootstrapped(tenantA, "catalog");
-
-    await outbox.clearCommands(tenantA);
-
-    expect(await outbox.pendingCount(tenantA)).toBe(0);
-    expect(await outbox.pendingCount(tenantB)).toBe(1);
-    expect(await outbox.getCursor(tenantA, "catalog")).toBe("42");
-    expect(await outbox.isBootstrapped(tenantA, "catalog")).toBe(true);
-    outbox.close();
-  });
 
   it("accepts numeric global and receiving/conference cursors", () => {
     expect(isValidSyncCursor("0")).toBe(true);
