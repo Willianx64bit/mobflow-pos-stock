@@ -55,15 +55,23 @@ export async function deleteMobFlowCredentialUsers(userIds: string[]): Promise<v
 /** Update the credential password and revoke all active sessions; returns the previous hash for compensation. */
 export async function updateMobFlowCredentialPassword(userId: string, passwordHash: string): Promise<string> {
   return withAuthTransaction(async (client) => {
-    const result = await client.query<{ password: string }>(
+    const current = await client.query<{ password: string | null }>(
+      `SELECT password
+       FROM public."account"
+       WHERE "userId"=$1 AND "providerId"='credential' AND "accountId"=$1
+       FOR UPDATE`,
+      [userId],
+    );
+    const previous = current.rows[0]?.password;
+    if (!previous) throw new Error("Não foi possível localizar a credencial Better Auth deste usuário.");
+
+    const updated = await client.query(
       `UPDATE public."account"
        SET password=$2,"updatedAt"=now()
-       WHERE "userId"=$1 AND "providerId"='credential' AND "accountId"=$1
-       RETURNING password`,
+       WHERE "userId"=$1 AND "providerId"='credential' AND "accountId"=$1`,
       [userId, passwordHash],
     );
-    const previous = result.rows[0]?.password;
-    if (!previous) throw new Error("Não foi possível localizar a credencial Better Auth deste usuário.");
+    if (!updated.rowCount) throw new Error("Não foi possível atualizar a credencial Better Auth deste usuário.");
     await client.query('DELETE FROM public."session" WHERE "userId"=$1', [userId]);
     return previous;
   });
