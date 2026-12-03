@@ -39,7 +39,7 @@ function usernameKey(username: string): string {
   return username.trim().toLowerCase().replace(/@accounts\.mobflow\.local$/i, "");
 }
 
-export async function acquireLoginAttemptLock(client: PoolClient, username: string): Promise<string | null> {
+export async function acquireLoginAttemptLock(client: PoolClient, username: string): Promise<string> {
   const lockKey = digest("login", usernameKey(username));
   // Queue simultaneous requests for the same username instead of rejecting
   // a legitimate retry with a transient "login already in progress" message.
