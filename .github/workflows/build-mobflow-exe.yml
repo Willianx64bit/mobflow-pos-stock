@@ -8,6 +8,7 @@ on:
       - packaging/windows-exe-neon
       - desktop/local-runtime-foundation
       - desktop/catalog-offline-scale
+      - desktop/production-cutover
     paths:
       - "desktop-wrapper/**"
       - "desktop-wrapper/BUILD_EXE_NOW"
