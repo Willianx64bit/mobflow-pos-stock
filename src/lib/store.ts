@@ -1644,28 +1644,14 @@ export async function hydrateStore() {
           console.warn("[MobFlow Desktop] Histórico offline de estoque não atualizado:", error)
         );
       }
-      // A committed tenant catalog is already the offline source of truth.
-      // Do not download tens of thousands of rows again on every desktop login;
-      // incremental sync/realtime applies subsequent catalog changes.
-      void (async () => {
-        const catalogStatus = await getOfflineCatalogStatus(accountId).catch(() => null);
-        const catalogSync = await getOfflineCatalogSyncState(accountId).catch(() => null);
-        if (catalogStatus?.hasCatalog && catalogStatus.count > 0 && !catalogSync?.pending) {
-          catalogStorageReady = true;
-          recordDesktopHydrationStage("catalog_cache", "success", `reused_local_catalog:${catalogStatus.count}`);
-          return;
-        }
-        recordDesktopHydrationStage("catalog_cache", "started", "catalog_missing_or_incomplete");
-        await actions.refreshCatalog();
-        if (isDesktopRuntime() && catalogReadAuthoritative) {
-          try { localStorage.setItem(offlineCacheTimestampKey(accountId), new Date().toISOString()); }
-          catch (error) { console.warn("[MobFlow Catalog] Could not update offline preparation timestamp:", error); }
-        }
-        recordDesktopHydrationStage("catalog_cache", "success");
-      })().catch((error) => {
-        recordDesktopHydrationStage("catalog_cache", "failed", error instanceof Error ? error.message : "unknown_error");
-        console.warn("[MobFlow Catalog] Background catalog preparation deferred:", error);
-      });
+      if (!isDesktopRuntime()) {
+        void actions.refreshCatalog().then(() => {
+          if (catalogReadAuthoritative) {
+            try { localStorage.setItem(offlineCacheTimestampKey(accountId), new Date().toISOString()); }
+            catch (error) { console.warn("[MobFlow Catalog] Could not update offline preparation timestamp:", error); }
+          }
+        }).catch((error) => console.warn("[MobFlow Catalog] Background catalog preparation deferred:", error));
+      }
       // Initial synchronization uses the same incremental outbox and event-pull path as Realtime.
       void syncNow().catch((error) => console.warn("[MobFlow Sync] Initial incremental sync deferred:", error));
     } catch (error) {
