@@ -104,9 +104,9 @@ Para evitar que o novo EXE confunda o cache antigo com o novo banco, a branch de
 - O workflow define `VITE_MOBFLOW_ENVIRONMENT_ID=mobflow-pdv-production`.
 - As chaves de snapshot, empresa proprietária, data de preparação e backup da fila em `localStorage` recebem namespace do ambiente.
 - Os bancos IndexedDB de outbox, catálogo e índice de busca recebem sufixo do ambiente.
-- O Electron usa uma partição de cookies própria e um arquivo de sessão offline criptografado próprio para Production.
+- O Electron mantém a partição persistente original para não tornar inacessíveis os IndexedDB/localStorage antigos; os caches operacionais Production são separados por namespace e nomes de banco. O arquivo de sessão offline criptografado é específico de Production.
 - O arquivo de senhas salvas continua compartilhado no perfil do Windows, protegido por `safeStorage`, para preservar a opção de lembrar o login. A senha só é enviada ao novo domínio quando o usuário inicia/autoriza o login.
-- O cache antigo, o banco IndexedDB antigo, o backup antigo e a sessão antiga não são apagados nem copiados para Production. O novo EXE não os reutiliza automaticamente.
+- O cache antigo, o banco IndexedDB antigo, o backup antigo e a sessão antiga não são apagados nem copiados para Production. O novo EXE não os reutiliza automaticamente. Como a partição persistente foi mantida, uma etapa posterior pode inspecionar a fila antiga em modo somente leitura antes de decidir qualquer reconciliação.
 - A separação evita envio acidental de pendências antigas ao Neon Production, mas ainda falta uma inspeção somente leitura da fila antiga para descobrir se há comandos pendentes/falhos e definir uma reconciliação segura. Não publicar o instalador final antes dessa verificação.
 
 **Importante:** a primeira abertura do novo EXE precisa ocorrer online para autenticar no Production e montar o cache local Production. O cache antigo não será tratado como cache válido do novo ambiente.
