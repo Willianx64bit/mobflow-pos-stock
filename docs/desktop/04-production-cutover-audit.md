@@ -78,3 +78,18 @@
 ## 8. Critério de liberação
 
 O novo instalador só deve ser considerado pronto quando o login online e offline, preparação dos dados, status de conexão, sincronização bidirecional, salvamento de PDF, impressão de comprovantes e recuperação após reinicialização forem validados. O smoke test atual do workflow confirma o shell local e uma rota profunda, mas não substitui esse ensaio funcional completo.
+
+
+## 9. Atualizações já aplicadas na branch de corte
+
+- `desktop-wrapper/app-config.cjs` agora usa `https://mobflow-pdv-production.vercel.app/` como padrão e aceita somente esse hostname Production.
+- `desktop-wrapper/test/app-config.test.cjs` agora valida o domínio novo e rejeita explicitamente o domínio antigo, Preview, HTTP e hosts externos.
+- `.github/workflows/build-mobflow-exe.yml` agora inclui `desktop/production-cutover` nos gatilhos de push.
+- Essas alterações estão isoladas na branch de corte; ainda não foram publicadas como instalador nem aplicadas ao site Production.
+
+## 10. Novos riscos observados durante a auditoria
+
+- O projeto Vercel PDV Production reporta `ssoProtection.enabled=true` com `deploymentType=all_except_custom_domains`. Como o domínio atual é `.vercel.app`, é necessário confirmar que o acesso público do EXE às APIs não será interceptado por proteção SSO antes de liberar o instalador. Nenhuma configuração de proteção foi alterada.
+- `AppHeader.tsx` marca imediatamente o estado como OFFLINE ao receber o evento `window.offline`, enquanto o restante do EXE reconhece que esse evento pode refletir apenas a interface loopback do Electron. O estado confiável deve ser derivado da confirmação autenticada da API/Neon; a indicação visual será corrigida e testada na branch de corte.
+- O smoke test atual valida o shell local, uma rota profunda e a reabertura do processo Electron sem rede. Ele não comprova sozinho o login real, o download completo de dados, a impressão/PDF, nem uma sincronização real contra Production.
+- O workflow recebe a URL de Realtime por `vars.MOBFLOW_PRODUCTION_NEON_REALTIME_URL`. A variável GitHub Actions ainda não foi verificada por este acesso; não presumir que o valor está configurado só porque a URL e o segredo existem no projeto Vercel.
