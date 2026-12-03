@@ -1644,12 +1644,28 @@ export async function hydrateStore() {
           console.warn("[MobFlow Desktop] Histórico offline de estoque não atualizado:", error)
         );
       }
-      void actions.refreshCatalog().then(() => {
+      // A committed tenant catalog is already the offline source of truth.
+      // Do not download tens of thousands of rows again on every desktop login;
+      // incremental sync/realtime applies subsequent catalog changes.
+      void (async () => {
+        const catalogStatus = await getOfflineCatalogStatus(accountId).catch(() => null);
+        const catalogSync = await getOfflineCatalogSyncState(accountId).catch(() => null);
+        if (catalogStatus?.hasCatalog && catalogStatus.count > 0 && !catalogSync?.pending) {
+          catalogStorageReady = true;
+          recordDesktopHydrationStage("catalog_cache", "success", `reused_local_catalog:${catalogStatus.count}`);
+          return;
+        }
+        recordDesktopHydrationStage("catalog_cache", "started", "catalog_missing_or_incomplete");
+        await actions.refreshCatalog();
         if (isDesktopRuntime() && catalogReadAuthoritative) {
           try { localStorage.setItem(offlineCacheTimestampKey(accountId), new Date().toISOString()); }
           catch (error) { console.warn("[MobFlow Catalog] Could not update offline preparation timestamp:", error); }
         }
-      }).catch((error) => console.warn("[MobFlow Catalog] Background catalog preparation deferred:", error));
+        recordDesktopHydrationStage("catalog_cache", "success");
+      })().catch((error) => {
+        recordDesktopHydrationStage("catalog_cache", "failed", error instanceof Error ? error.message : "unknown_error");
+        console.warn("[MobFlow Catalog] Background catalog preparation deferred:", error);
+      });
       // Initial synchronization uses the same incremental outbox and event-pull path as Realtime.
       void syncNow().catch((error) => console.warn("[MobFlow Sync] Initial incremental sync deferred:", error));
     } catch (error) {
@@ -3144,15 +3160,26 @@ export async function ensureDesktopCatalogPrepared(accountId: string) {
     throw new Error("Não foi possível confirmar a empresa para preparar o catálogo offline.");
   }
 
-  if (catalogRefreshBarrier) await catalogRefreshBarrier;
-
+  // Fast path: the previously committed catalog is durable in IndexedDB.
+  // Check it BEFORE awaiting any background refresh, which may be downloading
+  // the entire tenant catalog and must never block a returning desktop operator.
   let status = await getOfflineCatalogStatus(accountId).catch(() => null);
-  if (!status?.hasCatalog || status.count <= 0) {
-    await actions.refreshCatalog();
-    status = await getOfflineCatalogStatus(accountId).catch(() => null);
+  let syncState = await getOfflineCatalogSyncState(accountId).catch(() => null);
+  if (status?.hasCatalog && status.count > 0 && !syncState?.pending) {
+    catalogStorageReady = true;
+    return status;
   }
 
-  if (!status?.hasCatalog || status.count <= 0) {
+  if (catalogRefreshBarrier) await catalogRefreshBarrier;
+  status = await getOfflineCatalogStatus(accountId).catch(() => null);
+  syncState = await getOfflineCatalogSyncState(accountId).catch(() => null);
+  if ((!status?.hasCatalog || status.count <= 0 || syncState?.pending) && !catalogRefreshBarrier) {
+    await actions.refreshCatalog();
+    status = await getOfflineCatalogStatus(accountId).catch(() => null);
+    syncState = await getOfflineCatalogSyncState(accountId).catch(() => null);
+  }
+
+  if (!status?.hasCatalog || status.count <= 0 || syncState?.pending) {
     throw new Error("O catálogo de produtos ainda não terminou de baixar e gravar neste computador. Verifique a conexão e tente novamente.");
   }
 
