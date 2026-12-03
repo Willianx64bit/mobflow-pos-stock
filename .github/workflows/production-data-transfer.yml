@@ -14,8 +14,6 @@ jobs:
   transfer:
     name: Copy verified company data into PDV Production
     runs-on: ubuntu-latest
-    container:
-      image: postgres:17-alpine
     timeout-minutes: 90
     steps:
       - name: Checkout migration branch
@@ -23,94 +21,18 @@ jobs:
         with:
           ref: production-data-transfer-20261203
 
-      - name: Validate source and empty Production target
+      - name: Transfer relational data and reconcile
         env:
-          SOURCE_DATABASE_URL: ${{ secrets.MOBFLOW_SOURCE_DATABASE_URL }}
-          TARGET_DATABASE_URL: ${{ secrets.MOBFLOW_TARGET_DATABASE_URL }}
-        shell: sh
+          MOBFLOW_SOURCE_DATABASE_URL: ${{ secrets.MOBFLOW_SOURCE_DATABASE_URL }}
+          MOBFLOW_TARGET_DATABASE_URL: ${{ secrets.MOBFLOW_TARGET_DATABASE_URL }}
         run: |
           set -eu
-          test -n "$SOURCE_DATABASE_URL" || { echo "Missing MOBFLOW_SOURCE_DATABASE_URL"; exit 1; }
-          test -n "$TARGET_DATABASE_URL" || { echo "Missing MOBFLOW_TARGET_DATABASE_URL"; exit 1; }
-          SRC_DB="$(psql "$SOURCE_DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c 'SELECT current_database()')"
-          DST_DB="$(psql "$TARGET_DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c 'SELECT current_database()')"
-          test "$SRC_DB" = "mobflow_pdv_prod" || { echo "Source database mismatch"; exit 1; }
-          test "$DST_DB" = "mobflow_pdv_prod" || { echo "Target database mismatch"; exit 1; }
-
-          COMPANY_COUNT="$(psql "$SOURCE_DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM public.companies')"
-          PRODUCT_COUNT="$(psql "$SOURCE_DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM public.products')"
-          PROFILE_COUNT="$(psql "$SOURCE_DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM public.profiles')"
-          test "$COMPANY_COUNT" = "1" || { echo "Unexpected source company count; aborting"; exit 1; }
-          test "$PRODUCT_COUNT" -gt 0 || { echo "Source catalog is empty; aborting"; exit 1; }
-          test "$PROFILE_COUNT" -gt 0 || { echo "Source profiles are empty; aborting"; exit 1; }
-          echo "Source confirmed: companies=$COMPANY_COUNT products=$PRODUCT_COUNT profiles=$PROFILE_COUNT"
-
-          for table in companies profiles products sales sale_items sale_payments cash_sessions cash_movements stock_movements promotions receivable_payments app_state admin_billing_settings mobflow_sync_events; do
-            COUNT="$(psql "$TARGET_DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM public.$table")"
-            test "$COUNT" = "0" || { echo "Target table public.$table is not empty; aborting without overwrite"; exit 1; }
-          done
-          echo "Production target preflight passed: business tables are empty."
-
-      - name: Export profiles in parent-first order and dump remaining relational data
-        env:
-          SOURCE_DATABASE_URL: ${{ secrets.MOBFLOW_SOURCE_DATABASE_URL }}
-        shell: sh
-        run: |
-          set -eu
-          psql "$SOURCE_DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 \
-            -c "SELECT coalesce(json_agg(to_jsonb(p) ORDER BY (p.id = p.account_id) DESC, p.id)::text, '[]') FROM public.profiles p" \
-            > /tmp/mobflow-profiles.json
-          test -s /tmp/mobflow-profiles.json
-          pg_dump "$SOURCE_DATABASE_URL" \
-            --data-only --no-owner --no-privileges \
-            --schema=public --schema=admin_internal \
-            --exclude-table-data=public.profiles \
-            --format=plain > /tmp/mobflow-production-data.sql
-          test -s /tmp/mobflow-production-data.sql
-          echo "Data export prepared; no source data was modified."
-
-      - name: Restore into PDV Production atomically
-        env:
-          TARGET_DATABASE_URL: ${{ secrets.MOBFLOW_TARGET_DATABASE_URL }}
-        shell: sh
-        run: |
-          set -eu
-          PROFILE_JSON="$(cat /tmp/mobflow-profiles.json)"
-          PROFILE_JSON_ESCAPED="$(printf "%s" "$PROFILE_JSON" | sed "s/'/''/g")"
-          {
-            echo "BEGIN;"
-            printf "INSERT INTO public.profiles SELECT * FROM jsonb_populate_recordset(NULL::public.profiles, '%s'::jsonb);\n" "$PROFILE_JSON_ESCAPED"
-            cat /tmp/mobflow-production-data.sql
-            echo "COMMIT;"
-          } > /tmp/mobflow-restore.sql
-          psql "$TARGET_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f /tmp/mobflow-restore.sql
-          echo "Relational data restore committed."
-
-      - name: Reconcile source and Production row counts and fingerprints
-        env:
-          SOURCE_DATABASE_URL: ${{ secrets.MOBFLOW_SOURCE_DATABASE_URL }}
-          TARGET_DATABASE_URL: ${{ secrets.MOBFLOW_TARGET_DATABASE_URL }}
-        shell: sh
-        run: |
-          set -eu
-          TABLES="account_allowlist admin_billing_settings app_state auth_identity_links cash_movements cash_sessions companies manager_password_recovery_tokens manager_security manager_security_by_account mobflow_admin_security_access_audit mobflow_auth_security_events mobflow_auth_security_state mobflow_legacy_backfill_runs mobflow_login_audit_events mobflow_realtime_signals mobflow_subscription_payment_events mobflow_sync_counters mobflow_sync_events product_barcodes products profiles promotion_sync_devices promotions receivable_payments sale_items sale_payments sales stock_movements"
-          for table in $TABLES; do
-            SQL="SELECT count(*)::text || '|' || md5(coalesce(string_agg(md5(to_jsonb(t)::text), '' ORDER BY md5(to_jsonb(t)::text)),'')) FROM public.$table t"
-            SRC="$(psql "$SOURCE_DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c "$SQL")"
-            DST="$(psql "$TARGET_DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c "$SQL")"
-            if [ "$SRC" != "$DST" ]; then
-              echo "RECONCILIATION FAILED: public.$table source and target differ"
-              echo "source_count|fingerprint=$SRC"
-              echo "target_count|fingerprint=$DST"
-              exit 1
-            fi
-            echo "OK public.$table: $SRC"
-          done
-          for table in company_deletion_audit company_deletion_jobs; do
-            SQL="SELECT count(*)::text || '|' || md5(coalesce(string_agg(md5(to_jsonb(t)::text), '' ORDER BY md5(to_jsonb(t)::text)),'')) FROM admin_internal.$table t"
-            SRC="$(psql "$SOURCE_DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c "$SQL")"
-            DST="$(psql "$TARGET_DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c "$SQL")"
-            test "$SRC" = "$DST" || { echo "RECONCILIATION FAILED: admin_internal.$table"; exit 1; }
-            echo "OK admin_internal.$table: $SRC"
-          done
-          echo "All source/Production table counts and row fingerprints match."
+          test -n "$MOBFLOW_SOURCE_DATABASE_URL" || { echo "Missing MOBFLOW_SOURCE_DATABASE_URL"; exit 1; }
+          test -n "$MOBFLOW_TARGET_DATABASE_URL" || { echo "Missing MOBFLOW_TARGET_DATABASE_URL"; exit 1; }
+          docker run --rm \
+            --env MOBFLOW_SOURCE_DATABASE_URL \
+            --env MOBFLOW_TARGET_DATABASE_URL \
+            --volume "$GITHUB_WORKSPACE:/work" \
+            --workdir /work \
+            postgres:17-alpine \
+            sh scripts/migrate-production-data.sh
