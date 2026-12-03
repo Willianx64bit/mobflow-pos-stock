@@ -16,7 +16,7 @@ import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { mobflowAuthClient } from "@/lib/auth-client";
 import { hydrateStore, hydrateStoreOffline, probeDesktopCloudConnectivity, resumeOnlineSync, verifyDesktopOfflinePreparation } from "@/lib/store";
-import { LoginScreen } from "@/components/LoginScreen";
+import { LoginScreen, recordDesktopLoginStage } from "@/components/LoginScreen";
 
 declare global {
   interface Window {
@@ -490,17 +490,30 @@ function RootComponent() {
           setPreparationMessage("Baixando os dados necessários para PDV e Operações...");
           setCheckingSession(true);
           try {
+            recordDesktopLoginStage("download_shell", "started");
             await prepareDesktopShellCache();
+            recordDesktopLoginStage("download_shell", "success");
+            recordDesktopLoginStage("download_business_data", "started");
             await hydrateStore();
+            recordDesktopLoginStage("download_business_data", "success");
             setPreparationMessage("Validando a cópia local desta empresa...");
+            recordDesktopLoginStage("local_write_and_session", "started");
             const cached = await window.mobflowDesktop.getCachedAuthorizedSession?.();
             if (!cached?.accountId) throw new Error("Não foi possível confirmar a autorização offline deste operador.");
+            recordDesktopLoginStage("local_write_and_session", "success");
+            recordDesktopLoginStage("validate_catalog_operations", "started");
             await verifyDesktopOfflinePreparation(cached.accountId);
+            recordDesktopLoginStage("validate_catalog_operations", "success");
             setPreparationMessage("Baixando as telas do PDV e de Operações...");
+            recordDesktopLoginStage("download_pdv_operations_routes", "started");
             await prepareDesktopOfflineRoutes();
+            recordDesktopLoginStage("download_pdv_operations_routes", "success");
+            recordDesktopLoginStage("release_pdv", "started");
             setUserLoginRequired(false);
+            recordDesktopLoginStage("release_pdv", "success");
           } catch (error) {
             const message = error instanceof Error ? error.message : "Não foi possível preparar os dados offline.";
+            recordDesktopLoginStage("desktop_preparation", "failed", message);
             console.error("MobFlow Desktop: preparação offline não concluída:", error);
             // The preparation spinner temporarily unmounts LoginScreen. Suppress
             // saved-password auto-login after failure so remounting cannot create
