@@ -59,7 +59,13 @@ export function AppHeader({ showCompanyBar = false }: { showCompanyBar?: boolean
 
   useEffect(() => {
     const refreshOfflineState = () => setDesktopOffline(isOfflineMode());
-    const markOffline = () => setDesktopOffline(true);
+    const markOffline = () => {
+      // In Electron the renderer is served from a loopback origin. Its network
+      // event can be false while the authenticated Production API is reachable;
+      // the root connectivity probe owns the desktop OFFLINE transition.
+      if (window.mobflowDesktop) return;
+      setDesktopOffline(true);
+    };
     refreshOfflineState();
     window.addEventListener("offline", markOffline);
     window.addEventListener("online", refreshOfflineState);
