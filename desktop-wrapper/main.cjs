@@ -22,8 +22,8 @@ if (!hasSingleInstanceLock) {
   });
 }
 
-const OFFLINE_SESSION_FILE = "mobflow-authorized-session.bin";
-const DESKTOP_SESSION_PARTITION = "persist:mobflow-desktop";
+const OFFLINE_SESSION_FILE = `mobflow-authorized-session-${APP_ENVIRONMENT_ID}.bin`;
+const DESKTOP_SESSION_PARTITION = `persist:mobflow-desktop-${APP_ENVIRONMENT_ID}`;
 
 function isTrustedAppSender(event) {
   try {
