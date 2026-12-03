@@ -240,7 +240,7 @@ async function writeProductsBatch(request:Request){
  let tx:any=null;
  try{
   const body=await request.json().catch(()=>null);
-  if(!body||!Array.isArray(body.items)||!body.items.length||body.items.length>100)fail("Lote inválido (máximo 100 produtos).");
+  if(!body||!Array.isArray(body.items)||!body.items.length||body.items.length>200)fail("Lote inválido (máximo 200 produtos).");
   const items=body.items as any[],codes:string[]=[],ids:string[]=[],seen=new Set<string>();
   for(const x of items){
    const code=field(x?.code,"código",true,80)!;field(x?.name,"nome",true,160);
