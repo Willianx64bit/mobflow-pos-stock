@@ -58,7 +58,9 @@
 - Existe a ponte Electron `mobflow:save-pdf`, exposta no preload como `savePdf`; ela abre diálogo de salvar e gera o PDF com `webContents.printToPDF`.
 - `saveCurrentPageAsPdf` usa essa ponte no EXE. No navegador comum, o fallback é `window.print()`, que pode abrir a caixa de impressão/Salvar como PDF.
 - O relatório **Analisar resultados da empresa** tem ação explícita “Salvar relatório em PDF” e usa `saveCurrentPageAsPdf`.
+- As telas de **Transferências** e **Baixa de produtos** também usam `saveCurrentPageAsPdf` para gerar a DANFE, tanto na conclusão quanto no histórico.
 - `printReceipt` gera comprovante em janela separada e chama `window.print()`; esse fluxo deve continuar sendo impressão, não ser convertido em download PDF automaticamente.
+- No EXE, `saveCurrentPageAsPdf` usa a ponte Electron e o diálogo “Salvar documento em PDF”. No navegador comum, o fallback é `window.print()`; portanto, ver a caixa de impressão no site não significa que o EXE deva fazer o mesmo.
 - O Electron também intercepta downloads comuns e abre diálogo para escolher onde salvar.
 - A auditoria de chamadas de PDF/impressão ainda deve ser fechada para cada relatório/exportação, garantindo que botões de PDF usem a ponte no EXE e que comprovantes/DANFE mantenham a impressão quando apropriado.
 
@@ -90,6 +92,6 @@ O novo instalador só deve ser considerado pronto quando o login online e offlin
 ## 10. Novos riscos observados durante a auditoria
 
 - O projeto Vercel PDV Production reporta `ssoProtection.enabled=true` com `deploymentType=all_except_custom_domains`. Como o domínio atual é `.vercel.app`, é necessário confirmar que o acesso público do EXE às APIs não será interceptado por proteção SSO antes de liberar o instalador. Nenhuma configuração de proteção foi alterada.
-- `AppHeader.tsx` marca imediatamente o estado como OFFLINE ao receber o evento `window.offline`, enquanto o restante do EXE reconhece que esse evento pode refletir apenas a interface loopback do Electron. O estado confiável deve ser derivado da confirmação autenticada da API/Neon; a indicação visual será corrigida e testada na branch de corte.
+- `AppHeader.tsx` marcava imediatamente OFFLINE ao receber `window.offline`, embora o evento possa refletir apenas a interface loopback do Electron. A branch de corte já foi ajustada para o cabeçalho aguardar a confirmação autenticada da API/Neon antes de mudar o indicador no Electron; ainda falta validação funcional.
 - O smoke test atual valida o shell local, uma rota profunda e a reabertura do processo Electron sem rede. Ele não comprova sozinho o login real, o download completo de dados, a impressão/PDF, nem uma sincronização real contra Production.
 - O workflow recebe a URL de Realtime por `vars.MOBFLOW_PRODUCTION_NEON_REALTIME_URL`. A variável GitHub Actions ainda não foi verificada por este acesso; não presumir que o valor está configurado só porque a URL e o segredo existem no projeto Vercel.
