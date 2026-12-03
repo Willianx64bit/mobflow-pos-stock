@@ -28,7 +28,8 @@ type MetaRecord = { key: string; value: string };
 export function isValidSyncCursor(cursor: string): boolean {
   return /^\d+$/.test(cursor);
 }
-const DB_NAME = "mobflow-incremental-sync";
+const ENVIRONMENT_ID = import.meta.env["VITE_MOBFLOW_ENVIRONMENT_ID"]?.trim() || "";
+const DB_NAME = ENVIRONMENT_ID ? `mobflow-incremental-sync-${ENVIRONMENT_ID}` : "mobflow-incremental-sync";
 const DB_VERSION = 1;
 const COMMANDS = "commands";
 const META = "meta";
