@@ -71,13 +71,12 @@ export async function handleMobFlowLogin(request: Request) {
 
   const client = await getNeonPool().connect();
   let open = false;
-  let loginLockKey: string | null = null;
   try {
     // Acquire the duplicate-login guard inside this transaction. The lock is
     // transaction-scoped and is always released by COMMIT/ROLLBACK.
     await client.query("BEGIN");
     open = true;
-    loginLockKey = await acquireLoginAttemptLock(client, username);
+    await acquireLoginAttemptLock(client, username);
     await client.query("SET LOCAL ROLE mobflow_api");
 
     if (password.length < 6) deny("Usuário ou senha inválido.", 400);
