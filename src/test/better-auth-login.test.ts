@@ -75,16 +75,16 @@ describe("MobFlow Better Auth login validation", () => {
     else process.env["MOBFLOW_AUTH_PROVIDER"] = originalProvider;
   });
 
-  it("returns a short retry response and rolls back when another login is already running", async () => {
-    vi.mocked(acquireLoginAttemptLock).mockResolvedValueOnce(null);
+  it("waits for the username-scoped login guard and then validates normally", async () => {
+    vi.mocked(acquireLoginAttemptLock).mockResolvedValueOnce("test-lock");
     const response = await handleMobFlowLogin(request());
     const body = await response.json();
 
-    expect(response.status).toBe(429);
-    expect(body).toMatchObject({ ok: false, locked: false, retryAfterSeconds: 2, code: "login_attempt_in_progress" });
-    expect(client.query).toHaveBeenCalledWith("BEGIN");
-    expect(client.query).toHaveBeenCalledWith("ROLLBACK");
-    expect(client.query).not.toHaveBeenCalledWith("SET LOCAL ROLE mobflow_api");
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({ ok: true, profile: { role: "manager" } });
+    expect(acquireLoginAttemptLock).toHaveBeenCalledOnce();
+    expect(client.query).toHaveBeenCalledWith("SET LOCAL ROLE mobflow_api");
+    expect(client.query).toHaveBeenCalledWith("COMMIT");
     expect(client.release).toHaveBeenCalledOnce();
   });
 
