@@ -808,3 +808,5 @@ export function LoginScreen({ onLogin, onClose, mode = "empresa" }: { onLogin: (
     </div>
   );
 }
+
+// Build trigger: validate queued desktop login lock fix (2026-12-03).
