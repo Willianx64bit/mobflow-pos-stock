@@ -81,7 +81,7 @@ export async function handleMobFlowLogin(request: Request) {
     if (!loginLockKey) {
       await client.query("ROLLBACK");
       open = false;
-      return Response.json({ ok: false, code: "login_attempt_in_progress", error: "Já existe uma tentativa de acesso em andamento. Aguarde alguns segundos." }, { status: 429, headers: { "Retry-After": "2" } });
+      return Response.json({ ok: false, locked: false, retryAfterSeconds: 2, code: "login_attempt_in_progress", error: "Já existe uma tentativa de acesso em andamento. Aguarde alguns segundos." }, { status: 429, headers: { "Retry-After": "2" } });
     }
     await client.query("SET LOCAL ROLE mobflow_api");
 
