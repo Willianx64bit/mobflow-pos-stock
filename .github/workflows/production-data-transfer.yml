@@ -1,0 +1,38 @@
+name: MobFlow Production data transfer
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobflow-pdv-production-data-transfer
+  cancel-in-progress: false
+
+jobs:
+  transfer:
+    name: Copy verified company data into PDV Production
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout migration branch
+        uses: actions/checkout@v4
+        with:
+          ref: production-data-transfer-20261203
+
+      - name: Transfer relational data and reconcile
+        env:
+          MOBFLOW_SOURCE_DATABASE_URL: ${{ secrets.MOBFLOW_SOURCE_DATABASE_URL }}
+          MOBFLOW_TARGET_DATABASE_URL: ${{ secrets.MOBFLOW_TARGET_DATABASE_URL }}
+        run: |
+          set -eu
+          test -n "$MOBFLOW_SOURCE_DATABASE_URL" || { echo "Missing MOBFLOW_SOURCE_DATABASE_URL"; exit 1; }
+          test -n "$MOBFLOW_TARGET_DATABASE_URL" || { echo "Missing MOBFLOW_TARGET_DATABASE_URL"; exit 1; }
+          docker run --rm \
+            --env MOBFLOW_SOURCE_DATABASE_URL \
+            --env MOBFLOW_TARGET_DATABASE_URL \
+            --volume "$GITHUB_WORKSPACE:/work" \
+            --workdir /work \
+            postgres:17-alpine \
+            sh scripts/migrate-production-data.sh
