@@ -13,8 +13,14 @@ SRC_HOST="$(printf '%s\\n' "$SRC" | sed -E 's#^[^@]*@([^:/?]+).*#\\1#')"
 DST_HOST="$(printf '%s\\n' "$DST" | sed -E 's#^[^@]*@([^:/?]+).*#\\1#')"
 EXPECTED_SRC_HOST="ep-royal-silence-bdg5v3mp.c-8.us-east-2.aws.neon.tech"
 EXPECTED_DST_HOST="ep-royal-sound-beiho7cq.c-9.us-east-2.aws.neon.tech"
-[ "$SRC_HOST" = "$EXPECTED_SRC_HOST" ] || { echo "Source Neon endpoint mismatch; expected the approved source project/production branch. Aborting."; exit 1; }
-[ "$DST_HOST" = "$EXPECTED_DST_HOST" ] || { echo "Target Neon endpoint mismatch; expected the approved PDV Production project/production branch. Aborting."; exit 1; }
+case "$SRC_HOST" in
+  "$EXPECTED_SRC_HOST"|"ep-royal-silence-bdg5v3mp-pooler.c-8.us-east-2.aws.neon.tech") ;;
+  *) echo "Source Neon endpoint mismatch; expected the approved source project/production branch. Aborting."; exit 1 ;;
+esac
+case "$DST_HOST" in
+  "$EXPECTED_DST_HOST"|"ep-royal-sound-beiho7cq-pooler.c-9.us-east-2.aws.neon.tech") ;;
+  *) echo "Target Neon endpoint mismatch; expected the approved PDV Production project/production branch. Aborting."; exit 1 ;;
+esac
 [ "$SRC_DB" = "mobflow_pdv_prod" ] || { echo "Source database mismatch; aborting."; exit 1; }
 [ "$DST_DB" = "mobflow_pdv_prod" ] || { echo "Target database mismatch; aborting."; exit 1; }
 echo "Neon endpoint identity verified: source and PDV Production target."
