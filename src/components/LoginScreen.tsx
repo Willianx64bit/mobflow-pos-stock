@@ -370,6 +370,12 @@ export function LoginScreen({ onLogin, onClose, mode = "empresa" }: { onLogin: (
         }), 20000);
         const validation = await validationResponse.json().catch(() => ({}));
         recordDesktopLoginStage("user_validation", validationResponse.ok && validation?.ok ? "success" : "failed", `http_${validationResponse.status}${validation?.code ? `_${String(validation.code)}` : ""}`);
+        if (validationResponse.status === 429 && validation?.code === "login_attempt_in_progress") {
+          setLockoutRemaining(Math.max(1, Number(validation?.retryAfterSeconds) || 2));
+          setError(String(validation?.error || "Já existe uma tentativa em andamento. Aguarde alguns segundos."));
+          recordDesktopLoginStage("user_validation", "failed", "login_attempt_in_progress");
+          return;
+        }
         if (validationResponse.status === 429 && validation?.locked) {
           setLockoutRemaining(Math.max(1, Number(validation?.retryAfterSeconds) || 1800));
           setError(String(validation?.error || "Muitas tentativas incorretas. Acesso temporariamente bloqueado."));
