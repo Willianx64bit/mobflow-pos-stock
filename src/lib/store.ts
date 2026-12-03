@@ -7,6 +7,19 @@ import { buildDesktopStockCatalogPage } from "@/lib/desktop-stock-inventory";
 import { commitOfflineCatalogSync, getOfflineCatalogStatus, getOfflineCatalogSyncState, readOfflineCatalog, readPendingOfflineCatalog, replaceOfflineCatalog, upsertOfflineCatalogProduct, upsertOfflineCatalogProducts, removeOfflineCatalogProduct, writeOfflineCatalogPage } from "@/lib/product-catalog";
 import { refreshOfflineProductSearchIndex, syncOfflineProductSearchDelta } from "@/lib/product-search";
 
+function recordDesktopHydrationStage(stage: string, status: "started" | "success" | "failed", detail?: string) {
+  if (!isDesktopRuntime()) return;
+  const entry = { at: new Date().toISOString(), stage, status, ...(detail ? { detail: detail.slice(0, 240) } : {}) };
+  try {
+    const key = "mobflow-desktop-login-diagnostics";
+    const previous = JSON.parse(localStorage.getItem(key) || "[]");
+    const entries = Array.isArray(previous) ? previous : [];
+    entries.push(entry);
+    localStorage.setItem(key, JSON.stringify(entries.slice(-40)));
+  } catch { /* Diagnostics must never interrupt data hydration. */ }
+  console.info("[MobFlow Desktop Hydration]", entry);
+}
+
 export type Product = { id: string; version?: number; active?: boolean; code: string; barcodes?: string[]; ref?: string | undefined; name: string; price: number; cost?: number | undefined; stock: number; minStock: number; category: string; unit: "un" | "kg"; photo?: string | undefined; photoObjectKey?: string | undefined };
 export type StockCatalogSummary = { total: number; active: number; inactive: number; lowStock: number; inventoryValue: number };
 export type StockCatalogPage = { products: Product[]; hasMore: boolean; nextCursor: string | null; summary: StockCatalogSummary | null };
@@ -1449,11 +1462,14 @@ export async function probeDesktopCloudConnectivity(): Promise<boolean> {
 export async function hydrateStore() {
   if (hydrating) return hydrating;
   hydrating = (async () => {
+    let stage = "validate_session";
     try {
+      recordDesktopHydrationStage(stage, "started");
       const contextResult = await callMobFlowApi("/api/mobflow/session-context");
       if (!contextResult.response.ok || !contextResult.body.ok || typeof contextResult.body.accountId !== "string") {
         throw new Error("Não foi possível validar a sessão no servidor MobFlow.");
       }
+      recordDesktopHydrationStage(stage, "success");
       const accountId = contextResult.body.accountId;
       activeStateKey = tenantStateKey(accountId);
       catalogStorageReady = false;
@@ -1488,11 +1504,14 @@ export async function hydrateStore() {
       const localStockTransfers = [...(state.stockTransfers ?? [])];
       const sameOwner = true;
 
+      stage = "download_neon_state";
+      recordDesktopHydrationStage(stage, "started");
       const stateResult = await callMobFlowApi("/api/mobflow/state");
       if (!stateResult.response.ok || !stateResult.body.ok) {
         throw new Error("Não foi possível carregar os dados da empresa pelo Neon.");
       }
 
+      recordDesktopHydrationStage(stage, "success");
       const remoteState = stateResult.body.state;
       if (typeof stateResult.body.syncCursor === "string") {
         await syncOutbox.setCursor(accountId, stateResult.body.syncCursor);
@@ -1572,20 +1591,29 @@ export async function hydrateStore() {
       // Store the snapshot first, but mark it as prepared only after private company
       // settings and contacts have also been downloaded successfully.
       normalizeState();
+      stage = "write_local_snapshot";
+      recordDesktopHydrationStage(stage, "started");
       try {
         localStorage.setItem(OWNER_KEY, accountId);
         persistLocalState();
+        recordDesktopHydrationStage(stage, "success");
       } catch (error) {
         if (isDesktopRuntime()) throw new Error("Não foi possível armazenar os dados da empresa neste computador.");
       }
       listeners.forEach((listener) => listener());
 
+      stage = "download_private_company_data";
+      recordDesktopHydrationStage(stage, "started");
       try {
         const privateData = await loadPrivateData(Array.isArray(stateResult.body.privateContactIds) ? stateResult.body.privateContactIds : []);
+        recordDesktopHydrationStage(stage, "success");
         state = { ...state, contacts: privateData.contacts, settings: { ...state.settings, ...privateData.settings } };
         normalizeState();
+        stage = "write_private_company_data";
+        recordDesktopHydrationStage(stage, "started");
         try {
           persistLocalState();
+          recordDesktopHydrationStage(stage, "success");
         } catch (error) {
           if (isDesktopRuntime()) throw new Error("Não foi possível concluir o armazenamento local dos dados da empresa.");
         }
@@ -1625,6 +1653,7 @@ export async function hydrateStore() {
       // Initial synchronization uses the same incremental outbox and event-pull path as Realtime.
       void syncNow().catch((error) => console.warn("[MobFlow Sync] Initial incremental sync deferred:", error));
     } catch (error) {
+      recordDesktopHydrationStage(stage, "failed", error instanceof Error ? error.message : "unknown_error");
       console.error("[MobFlow Hydration] Could not load the authoritative Neon state:", error);
       cloudReady = false;
       if (isDesktopRuntime()) {
