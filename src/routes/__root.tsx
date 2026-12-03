@@ -225,7 +225,7 @@ function RootComponent() {
     const onOffline = () => {
       // Electron can emit "offline" for its loopback shell even when the remote
       // Neon API is reachable. Trust an authenticated cloud probe, not this hint.
-      if (!window.mobflowDesktop || !localStorage.getItem("mobflow:owner")) return;
+      if (!window.mobflowDesktop || localStorage.getItem("mobflow-authenticated") !== "1") return;
       void probeDesktopCloudConnectivity().then((connected) => {
         if (!connected) window.dispatchEvent(new Event("mobflow-offline-state-changed"));
       });
