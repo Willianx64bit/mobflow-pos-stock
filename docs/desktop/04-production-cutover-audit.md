@@ -95,3 +95,18 @@ O novo instalador só deve ser considerado pronto quando o login online e offlin
 - `AppHeader.tsx` marcava imediatamente OFFLINE ao receber `window.offline`, embora o evento possa refletir apenas a interface loopback do Electron. A branch de corte já foi ajustada para o cabeçalho aguardar a confirmação autenticada da API/Neon antes de mudar o indicador no Electron; ainda falta validação funcional.
 - O smoke test atual valida o shell local, uma rota profunda e a reabertura do processo Electron sem rede. Ele não comprova sozinho o login real, o download completo de dados, a impressão/PDF, nem uma sincronização real contra Production.
 - O workflow recebe a URL de Realtime por `vars.MOBFLOW_PRODUCTION_NEON_REALTIME_URL`. A variável GitHub Actions ainda não foi verificada por este acesso; não presumir que o valor está configurado só porque a URL e o segredo existem no projeto Vercel.
+
+
+## 11. Isolamento dos dados locais entre ambiente antigo e Production
+
+Para evitar que o novo EXE confunda o cache antigo com o novo banco, a branch de corte passou a usar o identificador local `mobflow-pdv-production`:
+
+- O workflow define `VITE_MOBFLOW_ENVIRONMENT_ID=mobflow-pdv-production`.
+- As chaves de snapshot, empresa proprietária, data de preparação e backup da fila em `localStorage` recebem namespace do ambiente.
+- Os bancos IndexedDB de outbox, catálogo e índice de busca recebem sufixo do ambiente.
+- O Electron usa uma partição de cookies própria e um arquivo de sessão offline criptografado próprio para Production.
+- O arquivo de senhas salvas continua compartilhado no perfil do Windows, protegido por `safeStorage`, para preservar a opção de lembrar o login. A senha só é enviada ao novo domínio quando o usuário inicia/autoriza o login.
+- O cache antigo, o banco IndexedDB antigo, o backup antigo e a sessão antiga não são apagados nem copiados para Production. O novo EXE não os reutiliza automaticamente.
+- A separação evita envio acidental de pendências antigas ao Neon Production, mas ainda falta uma inspeção somente leitura da fila antiga para descobrir se há comandos pendentes/falhos e definir uma reconciliação segura. Não publicar o instalador final antes dessa verificação.
+
+**Importante:** a primeira abertura do novo EXE precisa ocorrer online para autenticar no Production e montar o cache local Production. O cache antigo não será tratado como cache válido do novo ambiente.
