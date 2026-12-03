@@ -23,7 +23,9 @@ if (!hasSingleInstanceLock) {
 }
 
 const OFFLINE_SESSION_FILE = `mobflow-authorized-session-${APP_ENVIRONMENT_ID}.bin`;
-const DESKTOP_SESSION_PARTITION = `persist:mobflow-desktop-${APP_ENVIRONMENT_ID}`;
+// Keep the existing persistent partition so legacy IndexedDB/localStorage remain available for read-only reconciliation.
+// Production business caches are isolated by VITE_MOBFLOW_ENVIRONMENT_ID in the renderer.
+const DESKTOP_SESSION_PARTITION = "persist:mobflow-desktop";
 
 function isTrustedAppSender(event) {
   try {
