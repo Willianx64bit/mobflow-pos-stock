@@ -26,6 +26,7 @@ on:
       - "src/test/product-search-persistent.test.ts"
       - "src/lib/desktop-stock-inventory.ts"
       - "src/routes/analise-resultados.tsx"
+      - "src/routes/vendas.tsx"
       - "src/routes/transferencias.tsx"
       - "src/routes/baixa-produtos.tsx"
       - "src/components/LoginScreen.tsx"
