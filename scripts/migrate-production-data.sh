@@ -1,14 +1,15 @@
 #!/bin/sh
 set -eu
 
-SRC="$MOBFLOW_SOURCE_DATABASE_URL"
-DST="$MOBFLOW_TARGET_DATABASE_URL"
+# Normalize accidental whitespace around URI query-parameter names only.
+# This fixes e.g. "channel_binding =require" without printing or exposing credentials.
+normalize_database_url() {
+  printf '%s' "$1" | sed -E 's/([?&][^=?&]+)[[:space:]]+=/\\1=/g'
+}
+SRC="$(normalize_database_url "$MOBFLOW_SOURCE_DATABASE_URL")"
+DST="$(normalize_database_url "$MOBFLOW_TARGET_DATABASE_URL")"
 
-SRC_DB="$(psql "$SRC" -XAtq -v ON_ERROR_STOP=1 -c 'SELECT current_database()')"
-DST_DB="$(psql "$DST" -XAtq -v ON_ERROR_STOP=1 -c 'SELECT current_database()')"
-
-# Pin each secret to the exact Neon compute endpoint for the intended project/branch.
-# The endpoint hostname uniquely identifies the Neon endpoint; database names alone do not.
+# Pin each secret to the exact Neon compute endpoint BEFORE opening a connection.
 SRC_HOST="$(printf '%s\\n' "$SRC" | sed -E 's#^[^@]*@([^:/?]+).*#\\1#')"
 DST_HOST="$(printf '%s\\n' "$DST" | sed -E 's#^[^@]*@([^:/?]+).*#\\1#')"
 EXPECTED_SRC_HOST="ep-royal-silence-bdg5v3mp.c-8.us-east-2.aws.neon.tech"
@@ -21,6 +22,9 @@ case "$DST_HOST" in
   "$EXPECTED_DST_HOST"|"ep-royal-sound-beiho7cq-pooler.c-9.us-east-2.aws.neon.tech") ;;
   *) echo "Target Neon endpoint mismatch; expected the approved PDV Production project/production branch. Aborting."; exit 1 ;;
 esac
+
+SRC_DB="$(psql "$SRC" -XAtq -v ON_ERROR_STOP=1 -c 'SELECT current_database()')"
+DST_DB="$(psql "$DST" -XAtq -v ON_ERROR_STOP=1 -c 'SELECT current_database()')"
 [ "$SRC_DB" = "mobflow_pdv_prod" ] || { echo "Source database mismatch; aborting."; exit 1; }
 [ "$DST_DB" = "mobflow_pdv_prod" ] || { echo "Target database mismatch; aborting."; exit 1; }
 echo "Neon endpoint identity verified: source and PDV Production target."
