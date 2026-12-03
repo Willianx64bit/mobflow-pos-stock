@@ -3134,6 +3134,32 @@ export function buildPixPayload(key: string, amount: number, merchantName = "MOB
 export const brl = (n: number) => n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const norm = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
+/**
+ * Wait for the first full Neon catalog download before validating the offline
+ * snapshot. hydrateStore intentionally starts catalog refresh in the background;
+ * a fresh EXE has no previous catalog, so validation must wait for its commit.
+ */
+export async function ensureDesktopCatalogPrepared(accountId: string) {
+  if (!isDesktopRuntime() || !accountId || localStorage.getItem(OWNER_KEY) !== accountId) {
+    throw new Error("Não foi possível confirmar a empresa para preparar o catálogo offline.");
+  }
+
+  if (catalogRefreshBarrier) await catalogRefreshBarrier;
+
+  let status = await getOfflineCatalogStatus(accountId).catch(() => null);
+  if (!status?.hasCatalog || status.count <= 0) {
+    await actions.refreshCatalog();
+    status = await getOfflineCatalogStatus(accountId).catch(() => null);
+  }
+
+  if (!status?.hasCatalog || status.count <= 0) {
+    throw new Error("O catálogo de produtos ainda não terminou de baixar e gravar neste computador. Verifique a conexão e tente novamente.");
+  }
+
+  catalogStorageReady = true;
+  return status;
+}
+
 export const productHasBarcode = (product: Pick<Product, "code" | "barcodes">, code: string) => {
   const value = code.trim();
   return !!value && (product.code.trim() === value || (product.barcodes ?? []).some((barcode) => barcode.trim() === value));
