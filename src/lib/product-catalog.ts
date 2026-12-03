@@ -19,7 +19,8 @@ export type OfflineCatalogProduct = {
 type CatalogRecord = OfflineCatalogProduct & { tenantId: string; generation: string; normalizedName: string };
 type CatalogMeta = { tenantId: string; activeGeneration?: string; syncedAt?: number; count?: number; pendingGeneration?: string; pendingCursor?: string | null; pendingCount?: number; pendingComplete?: boolean; pendingStartedAt?: number };
 
-const DB_NAME = "mobflow-product-catalog";
+const ENVIRONMENT_ID = import.meta.env["VITE_MOBFLOW_ENVIRONMENT_ID"]?.trim() || "";
+const DB_NAME = ENVIRONMENT_ID ? `mobflow-product-catalog-${ENVIRONMENT_ID}` : "mobflow-product-catalog";
 const DB_VERSION = 1;
 const PRODUCT_STORE = "products";
 const META_STORE = "metadata";
