@@ -88,13 +88,15 @@ type ManualExpiry = { id: string; productId: string; name: string; quantity: num
 export type StockMovement = { id: string; operationId: string; date: string; type: string; productId: string; productCode?: string | undefined; productName: string; unit: "un" | "kg"; quantity: number; totalValue: number; stockBefore: number; stockAfter: number; delta: number; operator?: string | undefined; details?: string | undefined; legacy?: boolean };
 export type State = { contacts: BusinessContact[]; products: Product[]; cart: CartItem[]; sales: Sale[]; stockMovements: StockMovement[]; cashSessions: CashSession[]; cashMovements: CashMovement[]; conferences: Conference[]; receiving: ReceivingNote[]; manualExpiries: ManualExpiry[]; stockAdjustments: StockAdjustment[]; stockWriteoffs: StockWriteoff[]; stockTransfers: StockTransfer[]; promotions: Promotion[]; suppliers: Supplier[]; settings: AppSettings };
 
-const KEY = "mobflow:v1";
+const ENVIRONMENT_ID = import.meta.env["VITE_MOBFLOW_ENVIRONMENT_ID"]?.trim() || "";
+const STORAGE_NAMESPACE = ENVIRONMENT_ID ? `mobflow:${ENVIRONMENT_ID}` : "mobflow";
+const KEY = `${STORAGE_NAMESPACE}:v1`;
 const tenantStateKey = (tenantId: string) => `${KEY}:${tenantId}`;
 let activeStateKey = KEY;
-const OWNER_KEY = "mobflow:owner";
-const OUTBOX_BACKUP_KEY = "mobflow:sync-outbox-backup";
+const OWNER_KEY = `${STORAGE_NAMESPACE}:owner`;
+const OUTBOX_BACKUP_KEY = `${STORAGE_NAMESPACE}:sync-outbox-backup`;
 const OFFLINE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const offlineCacheTimestampKey = (tenantId: string) => `mobflow:last-sync:${tenantId}`;
+const offlineCacheTimestampKey = (tenantId: string) => `${STORAGE_NAMESPACE}:last-sync:${tenantId}`;
 const uid = () => Math.random().toString(36).slice(2, 10);
 const currentOperator = () => typeof window !== "undefined" ? sessionStorage.getItem("mobflow-username")?.trim() || undefined : undefined;
 const movementEntry = (input: Omit<StockMovement, "id" | "operator"> & { id?: string; operator?: string }): StockMovement => ({ ...input, id: input.id ?? uid(), operator: input.operator ?? currentOperator() });
