@@ -1,5 +1,7 @@
-// The desktop app uses the official MobFlow PDV domain. Offline-only behavior remains gated by the desktop runtime.
-const DEFAULT_APP_URL = "https://mobflow-pdv-gestao.vercel.app/";
+// The desktop app connects to the official MobFlow PDV Production domain.
+// Offline-only behavior remains gated by the desktop runtime.
+const DEFAULT_APP_URL = "https://mobflow-pdv-production.vercel.app/";
+const ALLOWED_APP_HOSTS = new Set(["mobflow-pdv-production.vercel.app"]);
 
 function resolveAppUrl(value = process.env.MOBFLOW_APP_URL || DEFAULT_APP_URL) {
   let parsed;
@@ -12,8 +14,8 @@ function resolveAppUrl(value = process.env.MOBFLOW_APP_URL || DEFAULT_APP_URL) {
   if (parsed.protocol !== "https:") {
     throw new Error("MOBFLOW_APP_URL precisa usar HTTPS.");
   }
-  if (parsed.hostname !== "mobflow-pdv-gestao.vercel.app") {
-    throw new Error("O MobFlow Desktop deve apontar para o domínio oficial do PDV.");
+  if (!ALLOWED_APP_HOSTS.has(parsed.hostname)) {
+    throw new Error("O MobFlow Desktop deve apontar para o domínio Production oficial do PDV.");
   }
 
   parsed.pathname = parsed.pathname.endsWith("/") ? parsed.pathname : parsed.pathname + "/";
