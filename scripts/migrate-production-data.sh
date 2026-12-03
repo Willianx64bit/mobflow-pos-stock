@@ -6,8 +6,18 @@ DST="$MOBFLOW_TARGET_DATABASE_URL"
 
 SRC_DB="$(psql "$SRC" -XAtq -v ON_ERROR_STOP=1 -c 'SELECT current_database()')"
 DST_DB="$(psql "$DST" -XAtq -v ON_ERROR_STOP=1 -c 'SELECT current_database()')"
+
+# Pin each secret to the exact Neon compute endpoint for the intended project/branch.
+# The endpoint hostname uniquely identifies the Neon endpoint; database names alone do not.
+SRC_HOST="$(printf '%s\\n' "$SRC" | sed -E 's#^[^@]*@([^:/?]+).*#\\1#')"
+DST_HOST="$(printf '%s\\n' "$DST" | sed -E 's#^[^@]*@([^:/?]+).*#\\1#')"
+EXPECTED_SRC_HOST="ep-royal-silence-bdg5v3mp.c-8.us-east-2.aws.neon.tech"
+EXPECTED_DST_HOST="ep-royal-sound-beiho7cq.c-9.us-east-2.aws.neon.tech"
+[ "$SRC_HOST" = "$EXPECTED_SRC_HOST" ] || { echo "Source Neon endpoint mismatch; expected the approved source project/production branch. Aborting."; exit 1; }
+[ "$DST_HOST" = "$EXPECTED_DST_HOST" ] || { echo "Target Neon endpoint mismatch; expected the approved PDV Production project/production branch. Aborting."; exit 1; }
 [ "$SRC_DB" = "mobflow_pdv_prod" ] || { echo "Source database mismatch; aborting."; exit 1; }
 [ "$DST_DB" = "mobflow_pdv_prod" ] || { echo "Target database mismatch; aborting."; exit 1; }
+echo "Neon endpoint identity verified: source and PDV Production target."
 
 COMPANY_COUNT="$(psql "$SRC" -XAtq -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM public.companies')"
 PRODUCT_COUNT="$(psql "$SRC" -XAtq -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM public.products')"
