@@ -94,23 +94,23 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
   const pageCount = Math.max(1, Math.ceil(filteredProducts.length / PAGE_SIZE));
   const visibleProducts = filteredProducts.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
   const allFieldsSelected = selectedFields.length === allFields.length;
-  const allVisibleProductsSelected = visibleProducts.length > 0 && visibleProducts.every((product) => selectedProducts.includes(product.id));
+  const allFilteredProductsSelected = filteredProducts.length > 0 && filteredProducts.every((product) => selectedProducts.includes(product.id));
   const exportProducts = Object.values(selectedProductMap);
 
   const toggleField = (field: ExportField) => setSelectedFields((current) =>
     current.includes(field) ? current.filter((item) => item !== field) : [...current, field]
   );
-  const toggleVisibleProducts = () => {
-    if (allVisibleProductsSelected) {
-      const visibleIds = new Set(visibleProducts.map((product) => product.id));
-      setSelectedProducts((current) => current.filter((id) => !visibleIds.has(id)));
-      setSelectedProductMap((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !visibleIds.has(id))));
+  const toggleFilteredProducts = () => {
+    const filteredIds = new Set(filteredProducts.map((product) => product.id));
+    if (allFilteredProductsSelected) {
+      setSelectedProducts((current) => current.filter((id) => !filteredIds.has(id)));
+      setSelectedProductMap((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !filteredIds.has(id))));
       return;
     }
-    setSelectedProducts((current) => Array.from(new Set([...current, ...visibleProducts.map((product) => product.id)])));
+    setSelectedProducts((current) => Array.from(new Set([...current, ...filteredProducts.map((product) => product.id)])));
     setSelectedProductMap((current) => ({
       ...current,
-      ...Object.fromEntries(visibleProducts.map((product) => [product.id, product])),
+      ...Object.fromEntries(filteredProducts.map((product) => [product.id, product])),
     }));
   };
 
@@ -322,7 +322,7 @@ export function StockExportDialog({ onClose }: { onClose: () => void }) {
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <span className="text-sm font-semibold text-foreground">{filteredProducts.length.toLocaleString("pt-BR")} produto(s) encontrado(s){allProductsLoaded ? " · catálogo completo" : ""}</span>
                     <label className="flex min-h-10 items-center gap-3 rounded-lg px-2 text-sm font-semibold text-foreground hover:bg-accent cursor-pointer">
-                      <input type="checkbox" checked={allVisibleProductsSelected} onChange={toggleVisibleProducts} disabled={!filteredProducts.length} className="h-4 w-4 accent-primary" />
+                      <input type="checkbox" checked={allFilteredProductsSelected} onChange={toggleFilteredProducts} disabled={!filteredProducts.length} className="h-4 w-4 accent-primary" />
                       Selecionar todos os encontrados
                     </label>
                   </div>
