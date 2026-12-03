@@ -471,7 +471,6 @@ export function LoginScreen({ onLogin, onClose, mode = "empresa" }: { onLogin: (
         ? (err.message === "LOGIN_TIMEOUT" ? "O servidor está demorando para responder. Tente novamente em instantes." : err.message)
         : "Não foi possível conectar ao servidor.");
     } finally {
-      recordDesktopLoginStage("login_form", "success");
       setShowLocationNotice(false);
       setLoading(false);
       loginInFlightRef.current = false;
