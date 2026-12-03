@@ -20,7 +20,7 @@ function Vendas() {
   const sales = useStore((s) => s.sales);
   const products = useStore((s) => s.products);
   const companyName = useStore((s) => s.settings.companyName);
-  const savedCompanyName = companyName || (() => { try { const raw = localStorage.getItem("mobflow:v1"); if (!raw) return ""; const parsed = JSON.parse(raw); return parsed?.settings?.companyName || ""; } catch { return ""; } })();
+  const savedCompanyName = companyName || (() => { try { const environmentId = import.meta.env["VITE_MOBFLOW_ENVIRONMENT_ID"]?.trim(); const key = environmentId ? `mobflow:${environmentId}:v1` : "mobflow:v1"; const raw = localStorage.getItem(key); if (!raw) return ""; const parsed = JSON.parse(raw); return parsed?.settings?.companyName || ""; } catch { return ""; } })();
   const [dateFilterMode, setDateFilterMode] = useState<"month" | "range">("range");
   const todayKey = new Date().getFullYear() + "-" + String(new Date().getMonth() + 1).padStart(2, "0") + "-" + String(new Date().getDate()).padStart(2, "0");
   const [selectedMonth, setSelectedMonth] = useState(todayKey.slice(0, 7));
