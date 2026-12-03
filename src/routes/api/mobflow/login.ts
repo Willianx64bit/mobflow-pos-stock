@@ -9,7 +9,6 @@ import {
   recordLoginAuditEvent,
   verifyCompanyLoginCaptcha,
   acquireLoginAttemptLock,
-  releaseLoginAttemptLock,
 } from "@/lib/server/auth-security";
 
 const MANAGER_PERMISSIONS = ["PDV", "Conferência", "Validade", "Fiado", "Gerência"];
@@ -74,12 +73,16 @@ export async function handleMobFlowLogin(request: Request) {
   let open = false;
   let loginLockKey: string | null = null;
   try {
-    loginLockKey = await acquireLoginAttemptLock(client, username);
-    if (!loginLockKey) {
-      return Response.json({ ok: false, error: "Já existe uma tentativa de acesso em andamento. Aguarde alguns segundos." }, { status: 429, headers: { "Retry-After": "2" } });
-    }
+    // Acquire the duplicate-login guard inside this transaction. The lock is
+    // transaction-scoped and is always released by COMMIT/ROLLBACK.
     await client.query("BEGIN");
     open = true;
+    loginLockKey = await acquireLoginAttemptLock(client, username);
+    if (!loginLockKey) {
+      await client.query("ROLLBACK");
+      open = false;
+      return Response.json({ ok: false, code: "login_attempt_in_progress", error: "Já existe uma tentativa de acesso em andamento. Aguarde alguns segundos." }, { status: 429, headers: { "Retry-After": "2" } });
+    }
     await client.query("SET LOCAL ROLE mobflow_api");
 
     if (password.length < 6) deny("Usuário ou senha inválido.", 400);
@@ -274,11 +277,8 @@ export async function handleMobFlowLogin(request: Request) {
     console.error("[MobFlow Better Auth login]", error instanceof Error ? error.message : "unknown error");
     return Response.json({ ok: false, error: "Não foi possível entrar agora." }, { status: 500 });
   } finally {
-    if (loginLockKey) {
-      await releaseLoginAttemptLock(client, loginLockKey).catch((error) => {
-        console.error("[MobFlow auth security] Could not release login lock", error instanceof Error ? error.message : "unknown error");
-      });
-    }
+    // The transaction-scoped advisory lock is released automatically even when
+    // this request exits through an exception or rollback.
     client.release();
   }
 }
