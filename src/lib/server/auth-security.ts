@@ -41,10 +41,11 @@ function usernameKey(username: string): string {
 
 export async function acquireLoginAttemptLock(client: PoolClient, username: string): Promise<string | null> {
   const lockKey = digest("login", usernameKey(username));
-  // A non-blocking session lock survives transaction rollback and prevents
-  // parallel guesses without allowing requests to pile up and exhaust the pool.
+  // Transaction-scoped lock: PostgreSQL releases it automatically on COMMIT or
+  // ROLLBACK, including unexpected exceptions and aborted requests. This avoids
+  // a pooled connection retaining a session lock after a failed unlock.
   const result = await client.query<{ locked: boolean }>(
-    "SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS locked",
+    "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS locked",
     [lockKey],
   );
   return result.rows[0]?.locked === true ? lockKey : null;
