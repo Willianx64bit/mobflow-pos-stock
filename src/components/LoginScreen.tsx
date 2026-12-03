@@ -7,6 +7,18 @@ const AUTH_KEY = "mobflow-authenticated";
 const REMEMBER_KEY = "mobflow-remember-login";
 const PENDING_PAYMENT_KEY = "mobflow-pending-payment";
 
+export function recordDesktopLoginStage(stage: string, status: "started" | "success" | "failed", detail?: string) {
+  const entry = { at: new Date().toISOString(), stage, status, ...(detail ? { detail: detail.slice(0, 240) } : {}) };
+  try {
+    const key = "mobflow-desktop-login-diagnostics";
+    const previous = JSON.parse(localStorage.getItem(key) || "[]");
+    const entries = Array.isArray(previous) ? previous : [];
+    entries.push(entry);
+    localStorage.setItem(key, JSON.stringify(entries.slice(-40)));
+  } catch { /* Diagnostics must never interrupt login. */ }
+  console.info("[MobFlow Desktop Login]", entry);
+}
+
 function getMobFlowDeviceId(): string {
   const key = "mobflow-device-id";
   const existing = localStorage.getItem(key);
@@ -128,6 +140,7 @@ export function LoginScreen({ onLogin, onClose, mode = "empresa" }: { onLogin: (
   const captchaContainerRef = useRef<HTMLDivElement | null>(null);
   const captchaWidgetIdRef = useRef<string | null>(null);
   const autoLoginAttempted = useRef(false);
+  const loginInFlightRef = useRef(false);
   const [showLocationNotice, setShowLocationNotice] = useState(false);
   const [loading, setLoading] = useState(false);
   const [rememberLogin, setRememberLogin] = useState(() => localStorage.getItem(REMEMBER_KEY) === "1");
@@ -296,7 +309,13 @@ export function LoginScreen({ onLogin, onClose, mode = "empresa" }: { onLogin: (
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (loginInFlightRef.current) {
+      setError("Já existe uma tentativa de login em andamento. Aguarde a conclusão.");
+      return;
+    }
     if (lockoutRemaining > 0) return;
+    loginInFlightRef.current = true;
+    recordDesktopLoginStage("login_form", "started", mode);
     // A manual login is now in progress; saved credentials must not launch a
     // second automatic submission after logout or after a failed attempt.
     autoLoginAttempted.current = true;
@@ -335,6 +354,7 @@ export function LoginScreen({ onLogin, onClose, mode = "empresa" }: { onLogin: (
       sessionStorage.removeItem("mobflow-role");
       sessionStorage.removeItem("mobflow-username");
 
+      recordDesktopLoginStage("user_validation", "started");
       const validationResponse = await withTimeout(fetch("/api/mobflow/login", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-MobFlow-Device": getMobFlowDeviceId() },
@@ -349,6 +369,7 @@ export function LoginScreen({ onLogin, onClose, mode = "empresa" }: { onLogin: (
           }),
         }), 20000);
         const validation = await validationResponse.json().catch(() => ({}));
+        recordDesktopLoginStage("user_validation", validationResponse.ok && validation?.ok ? "success" : "failed", `http_${validationResponse.status}${validation?.code ? `_${String(validation.code)}` : ""}`);
         if (validationResponse.status === 429 && validation?.locked) {
           setLockoutRemaining(Math.max(1, Number(validation?.retryAfterSeconds) || 1800));
           setError(String(validation?.error || "Muitas tentativas incorretas. Acesso temporariamente bloqueado."));
@@ -363,7 +384,7 @@ export function LoginScreen({ onLogin, onClose, mode = "empresa" }: { onLogin: (
           return;
         }
         if (!validationResponse.ok || !validation?.ok || !validation?.profile) {
-          setError(String(validation?.error || "Usuário ou senha inválido."));
+          setError(String(validation?.error || `A validação do usuário falhou (HTTP ${validationResponse.status}). Confira a conexão ou tente novamente.`));
           return;
         }
 
@@ -372,16 +393,23 @@ export function LoginScreen({ onLogin, onClose, mode = "empresa" }: { onLogin: (
           setError("Não foi possível identificar a conta de autenticação deste usuário.");
           return;
         }
+        recordDesktopLoginStage("better_auth", "started");
         const authResult = await withTimeout(
           mobflowAuthClient.signIn.email({ email, password, rememberMe: rememberLogin }),
           15000,
         );
         if (authResult.error) {
           await mobflowAuthClient.signOut().catch(() => undefined);
-          setError("Usuário ou senha inválido.");
+          const authMessage = String((authResult.error as any)?.message || "A autenticação não foi concluída.");
+          const authStatus = Number((authResult.error as any)?.status || 0);
+          recordDesktopLoginStage("better_auth", "failed", `http_${authStatus || "unknown"}: ${authMessage}`);
+          setError(authStatus === 401 || /invalid.*credential|credential.*invalid|incorrect password/i.test(authMessage)
+            ? "Usuário ou senha não conferem com a autenticação da empresa."
+            : `Falha na autenticação: ${authMessage}`);
           return;
         }
 
+        recordDesktopLoginStage("better_auth", "success");
         localStorage.setItem(AUTH_KEY, "1");
         setCaptchaRequired(false);
         setCaptchaToken("");
@@ -433,15 +461,20 @@ export function LoginScreen({ onLogin, onClose, mode = "empresa" }: { onLogin: (
         }
         const firstManagerLogin = mode === "empresa" && validation.firstManagerLogin === true;
         if (firstManagerLogin) sessionStorage.setItem("mobflow-first-manager-setup", "1");
+        recordDesktopLoginStage("login_handoff", "started", "handoff_to_desktop_preparation");
         await onLogin({ firstManagerLogin });
+        recordDesktopLoginStage("login_handoff", "success");
         return;
     } catch (err) {
+      recordDesktopLoginStage("login_flow", "failed", err instanceof Error ? err.message : "unknown_error");
       setError(err instanceof Error
         ? (err.message === "LOGIN_TIMEOUT" ? "O servidor está demorando para responder. Tente novamente em instantes." : err.message)
         : "Não foi possível conectar ao servidor.");
     } finally {
+      recordDesktopLoginStage("login_form", "success");
       setShowLocationNotice(false);
       setLoading(false);
+      loginInFlightRef.current = false;
     }
   };
 
