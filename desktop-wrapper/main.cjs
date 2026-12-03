@@ -2,7 +2,7 @@ const { app, BrowserWindow, shell, dialog, session, ipcMain, safeStorage, net } 
 const path = require("node:path");
 const fs = require("node:fs/promises");
 const { validateOfflineSession, isValidOfflineSessionRecord, verifyCachedPassword } = require("./offline-session.cjs");
-const { APP_ORIGIN } = require("./app-config.cjs");
+const { APP_ORIGIN, APP_ENVIRONMENT_ID } = require("./app-config.cjs");
 const { createLocalRuntimeServer } = require("./local-runtime.cjs");
 let mainWindow = null;
 let showingOfflineFallback = false;
