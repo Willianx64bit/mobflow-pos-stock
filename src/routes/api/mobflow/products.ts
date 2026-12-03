@@ -309,7 +309,7 @@ async function writeProductsBatch(request:Request){
    eventRows.push({event_id:randomUUID(),idempotency_key:stableUuid(i.accountId+":catalog:"+row.id+":"+Number(row.version)),entity_id:row.id,payload:{operation:"upsert",product}});
   }
   if(eventRows.length)await c.query(
-   "SELECT public.mobflow_append_sync_event(x.event_id::uuid,x.idempotency_key::uuid,'catalog','manual','product',x.entity_id,x.payload) FROM jsonb_to_recordset($1::jsonb) AS x(event_id text,idempotency_key text,entity_id text,payload jsonb)",
+   "SELECT public.mobflow_append_sync_event(x.event_id::uuid,x.idempotency_key::uuid,'catalog','automatic','product',x.entity_id,x.payload) FROM jsonb_to_recordset($1::jsonb) AS x(event_id text,idempotency_key text,entity_id text,payload jsonb)",
    [JSON.stringify(eventRows)]
   );
   const products=items.map((_:any,n:number)=>resultByCode.get(codes[n]!));
@@ -366,7 +366,7 @@ async function deleteProduct(request:Request){
   const cleared=await db.query("UPDATE public.products SET photo_object_key=NULL,version=version+1,updated_at=now() WHERE tenant_id=$1 AND id=$2 AND active=false AND photo_object_key=$3 RETURNING version",[i.accountId,id,photoKey]);
   if(cleared.rows.length){
    const version=Number(cleared.rows[0].version);
-   await db.query("SELECT public.mobflow_append_sync_event($1::uuid,$2::uuid,'catalog','manual','product',$3,$4::jsonb)",[randomUUID(),randomUUID(),id,JSON.stringify({operation:"photo_removed",productId:id,photoObjectKey:null,version})]);
+   await db.query("SELECT public.mobflow_append_sync_event($1::uuid,$2::uuid,'catalog','automatic','product',$3,$4::jsonb)",[randomUUID(),randomUUID(),id,JSON.stringify({operation:"photo_removed",productId:id,photoObjectKey:null,version})]);
   }
   await releaseTransaction(db,true);tx=null;
   return Response.json({ok:true,deletedId:id,stockAtDeletion:stock,archived:true,photoCleanup:"confirmed"});
