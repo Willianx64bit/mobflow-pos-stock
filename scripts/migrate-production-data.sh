@@ -45,7 +45,7 @@ pg_dump "$SRC" \
 [ -s /tmp/mobflow-production-data.sql ] || { echo "The source dump is empty."; exit 1; }
 
 {
-  printf "INSERT INTO public.profiles SELECT * FROM jsonb_populate_recordset(NULL::public.profiles, '%s'::jsonb);\n" "$PROFILE_JSON_ESCAPED"
+  printf "INSERT INTO public.profiles SELECT p.* FROM jsonb_array_elements('%s'::jsonb) WITH ORDINALITY AS e(value, ord) CROSS JOIN LATERAL jsonb_populate_record(NULL::public.profiles, e.value) AS p ORDER BY e.ord;\n" "$PROFILE_JSON_ESCAPED"
   cat /tmp/mobflow-production-data.sql
 } > /tmp/mobflow-restore.sql
 
