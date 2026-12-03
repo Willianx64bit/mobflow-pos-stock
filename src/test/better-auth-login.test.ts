@@ -22,6 +22,7 @@ vi.mock("@/lib/server/auth-security", () => ({
 }));
 
 import { handleMobFlowLogin } from "@/routes/api/mobflow/login";
+import { acquireLoginAttemptLock } from "@/lib/server/auth-security";
 
 const USER_ID = "9c47eaac-2abf-4cd6-b614-24e27077bdf6";
 const ACCOUNT_ID = USER_ID;
@@ -72,6 +73,19 @@ describe("MobFlow Better Auth login validation", () => {
   afterEach(() => {
     if (originalProvider === undefined) delete process.env["MOBFLOW_AUTH_PROVIDER"];
     else process.env["MOBFLOW_AUTH_PROVIDER"] = originalProvider;
+  });
+
+  it("returns a short retry response and rolls back when another login is already running", async () => {
+    vi.mocked(acquireLoginAttemptLock).mockResolvedValueOnce(null);
+    const response = await handleMobFlowLogin(request());
+    const body = await response.json();
+
+    expect(response.status).toBe(429);
+    expect(body).toMatchObject({ ok: false, code: "login_attempt_in_progress" });
+    expect(client.query).toHaveBeenCalledWith("BEGIN");
+    expect(client.query).toHaveBeenCalledWith("ROLLBACK");
+    expect(client.query).not.toHaveBeenCalledWith("SET LOCAL ROLE mobflow_api");
+    expect(client.release).toHaveBeenCalledOnce();
   });
 
   it("validates a manager password, CNPJ and active subscription", async () => {
