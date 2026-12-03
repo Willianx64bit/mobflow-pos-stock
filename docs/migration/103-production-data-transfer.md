@@ -12,6 +12,8 @@ Transferir a empresa de referência completa para o banco operacional PDV Produc
 
 - Origem: projeto Neon `wild-dawn-45657846`, branch `br-lingering-lab-bdmyfj3d` (`production`), database `mobflow_pdv_prod`.
 - Destino: projeto Neon `little-butterfly-84748717`, branch `br-sweet-block-bevu2xtk` (`production`), database `mobflow_pdv_prod`.
+- Endpoint de origem fixado no script: `ep-royal-silence-bdg5v3mp.c-8.us-east-2.aws.neon.tech`.
+- Endpoint de destino fixado no script: `ep-royal-sound-beiho7cq.c-9.us-east-2.aws.neon.tech`.
 - Snapshot da origem: `snap-hidden-resonance-bde66wva`.
 - Snapshot do destino PDV: `snap-bold-mud-bew7i5r4`.
 - Snapshot do destino Admin: `snap-quiet-tooth-bdcfdjdc`.
@@ -69,7 +71,7 @@ Foram adicionados nesta branch:
 - `.github/workflows/production-data-transfer.yml`: execução manual, sem gatilho automático.
 - `scripts/migrate-production-data.sh`: exporta dados da origem, insere perfis em ordem pai-primeiro, restaura o restante em uma única transação e compara contagens + fingerprints de todas as tabelas.
 
-O script aborta se o banco de destino não estiver vazio nas tabelas de origem. Ele não altera a origem, não toca em Auth, não executa migrations de schema e não remove dados.
+O script aborta se os hosts dos secrets não forem exatamente os endpoints aprovados de origem/destino, se o nome do banco divergir ou se o destino não estiver vazio nas tabelas de origem. Ele não altera a origem, não toca nas tabelas Better Auth, não executa migrations de schema e não remove dados.
 
 ## Ação necessária para executar
 
