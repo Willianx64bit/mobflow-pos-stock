@@ -74,11 +74,13 @@ export function ImportProducts({ onClose }: { onClose: () => void }) {
   const [errors, setErrors] = useState<string[]>([]);
   const [done, setDone] = useState("");
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<{ processed: number; confirmed: number; total: number } | null>(null);
 
   const read = async (file: File) => {
     setDone("");
     setErrors([]);
     setRows([]);
+    setProgress(null);
     try {
       const wb = XLSX.read(await file.arrayBuffer(), { type: "array", cellText: true, cellNF: true });
       const sheet = wb.Sheets[wb.SheetNames[0] ?? ""];
@@ -99,6 +101,14 @@ export function ImportProducts({ onClose }: { onClose: () => void }) {
     if (!rows.length || busy) return;
     setBusy(true);
     setDone("");
+    setProgress({ processed: 0, confirmed: 0, total: rows.length });
+    let processed = 0;
+    let confirmedCount = 0;
+    const markProcessed = (count: number, confirmed: boolean) => {
+      processed += count;
+      if (confirmed) confirmedCount += count;
+      setProgress({ processed: Math.min(processed, rows.length), confirmed: confirmedCount, total: rows.length });
+    };
     const failures: string[] = [];
     let created = 0, updated = 0;
     const neonCatalog = import.meta.env["VITE_MOBFLOW_CATALOG_READ_PROVIDER"] === "neon";
@@ -107,6 +117,7 @@ export function ImportProducts({ onClose }: { onClose: () => void }) {
         const result = actions.importProducts(rows, "add");
         created = result.created;
         updated = result.updated;
+        markProcessed(rows.length, true);
       } else {
         const byCode = new Map<string, Product>();
         for (const product of products) {
@@ -134,13 +145,14 @@ export function ImportProducts({ onClose }: { onClose: () => void }) {
             const result = await response.json().catch(() => null);
             if (!response.ok || result?.ok !== true || !Array.isArray(result?.products) || result.products.length !== chunk.length) {
               const message = String(result?.error || "O servidor não confirmou o lote.");
-              if (chunk.length > 1 && (response.status === 400 || response.status === 409)) {
+              if (chunk.length > 1 && (response.status === 400 || response.status === 409 || response.status === 413)) {
                 const middle = Math.floor(chunk.length / 2);
                 await importChunk(chunk.slice(0, middle), firstIndex);
                 await importChunk(chunk.slice(middle), firstIndex + middle);
                 return;
               }
               failures.push(`Linhas ${firstIndex + 2}-${firstIndex + chunk.length + 1}: ${message}`);
+              markProcessed(chunk.length, false);
               return;
             }
             const returned = result.products as Product[];
@@ -151,12 +163,14 @@ export function ImportProducts({ onClose }: { onClose: () => void }) {
             }
             created += Number(result.created ?? 0);
             updated += Number(result.updated ?? 0);
+            markProcessed(chunk.length, true);
           } catch (error) {
             failures.push(`Linhas ${firstIndex + 2}-${firstIndex + chunk.length + 1}: ${error instanceof Error ? error.message : "falha de comunicação"}`);
+            markProcessed(chunk.length, false);
           }
         };
-        for (let offset = 0; offset < rows.length; offset += 100) {
-          await importChunk(rows.slice(offset, offset + 100), offset);
+        for (let offset = 0; offset < rows.length; offset += 200) {
+          await importChunk(rows.slice(offset, offset + 200), offset);
         }
         if (confirmed.length) actions.applyCatalogProducts(confirmed);
       }
@@ -196,6 +210,21 @@ export function ImportProducts({ onClose }: { onClose: () => void }) {
             </div>
             <button onClick={() => void confirm()} disabled={busy} className="w-full rounded-xl bg-primary text-primary-foreground font-bold py-3 hover:bg-primary/85 disabled:opacity-60">{busy ? "Importando produtos..." : `Importar ${rows.length} produtos`}</button>
           </>
+        )}
+        {progress && (busy || progress.processed > 0) && (
+          <div className="rounded-lg bg-secondary/70 p-3 space-y-2" role="status" aria-live="polite">
+            <div className="flex items-center justify-between gap-3 text-xs font-semibold text-foreground">
+              <span>{busy ? "Importando produtos" : "Importação processada"}</span>
+              <span className="font-mono tabular-nums">{Math.round((progress.processed / Math.max(progress.total, 1)) * 100)}%</span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.processed}>
+              <div className="h-full rounded-full bg-primary transition-[width] duration-200" style={{ width: `${Math.round((progress.processed / Math.max(progress.total, 1)) * 100)}%` }} />
+            </div>
+            <div className="flex flex-wrap justify-between gap-2 text-[11px] text-muted-foreground tabular-nums">
+              <span>{progress.processed.toLocaleString("pt-BR")} de {progress.total.toLocaleString("pt-BR")} processados</span>
+              <span>{progress.confirmed.toLocaleString("pt-BR")} confirmados pelo servidor</span>
+            </div>
+          </div>
         )}
         {done && <p className="rounded-lg bg-secondary p-3 text-sm text-foreground">✓ {done}</p>}
       </div>
