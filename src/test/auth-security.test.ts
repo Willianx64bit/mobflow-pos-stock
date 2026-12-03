@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PoolClient } from "@neondatabase/serverless";
 import {
   checkLoginSecurity,
+  acquireLoginAttemptLock,
   recordLoginFailure,
   recordLoginAuditEvent,
   checkManagerPasswordLockout,
@@ -20,6 +21,15 @@ function mockClient(query: ReturnType<typeof vi.fn>) {
 }
 
 describe("MobFlow persistent authentication security", () => {
+  it("uses a transaction-scoped advisory lock so rollback always releases the login guard", async () => {
+    const query = vi.fn(async () => ({ rows: [{ locked: true }] }));
+    const lock = await acquireLoginAttemptLock(mockClient(query), USERNAME);
+    expect(lock).toBeTruthy();
+    expect(query).toHaveBeenCalledOnce();
+    expect(query.mock.calls[0]?.[0]).toContain("pg_try_advisory_xact_lock");
+    expect(query.mock.calls[0]?.[0]).not.toContain("pg_try_advisory_lock(");
+  });
+
   const originalSecret = process.env["BETTER_AUTH_SECRET"];
   const originalTurnstileSecret = process.env["TURNSTILE_SECRET"];
   const originalTurnstileHostnames = process.env["TURNSTILE_HOSTNAMES"];
