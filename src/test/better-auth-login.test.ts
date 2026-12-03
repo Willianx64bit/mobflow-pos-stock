@@ -81,7 +81,7 @@ describe("MobFlow Better Auth login validation", () => {
     const body = await response.json();
 
     expect(response.status).toBe(429);
-    expect(body).toMatchObject({ ok: false, code: "login_attempt_in_progress" });
+    expect(body).toMatchObject({ ok: false, locked: false, retryAfterSeconds: 2, code: "login_attempt_in_progress" });
     expect(client.query).toHaveBeenCalledWith("BEGIN");
     expect(client.query).toHaveBeenCalledWith("ROLLBACK");
     expect(client.query).not.toHaveBeenCalledWith("SET LOCAL ROLE mobflow_api");
