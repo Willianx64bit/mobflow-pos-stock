@@ -128,7 +128,7 @@ export class OfflineProductSearchEngine {
         cache: 1000,
         commit: false,
       });
-      await this.index.mount(new IndexedDB("mobflow-product-search-v1-" + safeTenantKey(tenantId)));
+      await this.index.mount(new IndexedDB("mobflow-product-search-v1" + SEARCH_DB_SUFFIX + "-" + safeTenantKey(tenantId)));
     }
 
     const nextMeta = { tenantId, schema: SEARCH_SCHEMA, ...fingerprint(products) };
