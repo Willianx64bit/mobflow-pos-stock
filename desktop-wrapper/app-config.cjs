@@ -1,5 +1,6 @@
 // The desktop app connects to the official MobFlow PDV Production domain.
 // Offline-only behavior remains gated by the desktop runtime.
+const APP_ENVIRONMENT_ID = "mobflow-pdv-production";
 const DEFAULT_APP_URL = "https://mobflow-pdv-production.vercel.app/";
 const ALLOWED_APP_HOSTS = new Set(["mobflow-pdv-production.vercel.app"]);
 
