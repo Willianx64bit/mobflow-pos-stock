@@ -41,14 +41,15 @@ function usernameKey(username: string): string {
 
 export async function acquireLoginAttemptLock(client: PoolClient, username: string): Promise<string | null> {
   const lockKey = digest("login", usernameKey(username));
-  // Transaction-scoped lock: PostgreSQL releases it automatically on COMMIT or
-  // ROLLBACK, including unexpected exceptions and aborted requests. This avoids
-  // a pooled connection retaining a session lock after a failed unlock.
-  const result = await client.query<{ locked: boolean }>(
-    "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS locked",
+  // Queue simultaneous requests for the same username instead of rejecting
+  // a legitimate retry with a transient "login already in progress" message.
+  // PostgreSQL releases this transaction-scoped lock automatically on COMMIT
+  // or ROLLBACK, including unexpected exceptions and aborted requests.
+  await client.query(
+    "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
     [lockKey],
   );
-  return result.rows[0]?.locked === true ? lockKey : null;
+  return lockKey;
 }
 
 export async function releaseLoginAttemptLock(client: PoolClient, lockKey: string): Promise<void> {
