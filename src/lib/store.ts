@@ -3150,22 +3150,21 @@ export async function ensureDesktopCatalogPrepared(accountId: string) {
   // Check it BEFORE awaiting any background refresh, which may be downloading
   // the entire tenant catalog and must never block a returning desktop operator.
   let status = await getOfflineCatalogStatus(accountId).catch(() => null);
-  let syncState = await getOfflineCatalogSyncState(accountId).catch(() => null);
-  if (status?.hasCatalog && status.count > 0 && !syncState?.pending) {
+  // An active committed generation remains valid even if a newer staged refresh
+  // was interrupted. Never make the operator wait for that optional replacement.
+  if (status?.hasCatalog && status.count > 0) {
     catalogStorageReady = true;
     return status;
   }
 
   if (catalogRefreshBarrier) await catalogRefreshBarrier;
   status = await getOfflineCatalogStatus(accountId).catch(() => null);
-  syncState = await getOfflineCatalogSyncState(accountId).catch(() => null);
-  if ((!status?.hasCatalog || status.count <= 0 || syncState?.pending) && !catalogRefreshBarrier) {
+  if ((!status?.hasCatalog || status.count <= 0) && !catalogRefreshBarrier) {
     await actions.refreshCatalog();
     status = await getOfflineCatalogStatus(accountId).catch(() => null);
-    syncState = await getOfflineCatalogSyncState(accountId).catch(() => null);
   }
 
-  if (!status?.hasCatalog || status.count <= 0 || syncState?.pending) {
+  if (!status?.hasCatalog || status.count <= 0) {
     throw new Error("O catálogo de produtos ainda não terminou de baixar e gravar neste computador. Verifique a conexão e tente novamente.");
   }
 
