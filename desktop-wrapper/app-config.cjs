@@ -28,4 +28,4 @@ function resolveAppUrl(value = process.env.MOBFLOW_APP_URL || DEFAULT_APP_URL) {
 const APP_URL = resolveAppUrl();
 const APP_ORIGIN = new URL(APP_URL).origin;
 
-module.exports = { APP_URL, APP_ORIGIN, resolveAppUrl };
+module.exports = { APP_ENVIRONMENT_ID, APP_URL, APP_ORIGIN, resolveAppUrl };
