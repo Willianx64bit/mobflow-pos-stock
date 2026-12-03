@@ -15,7 +15,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { mobflowAuthClient } from "@/lib/auth-client";
-import { hydrateStore, hydrateStoreOffline, probeDesktopCloudConnectivity, resumeOnlineSync, verifyDesktopOfflinePreparation } from "@/lib/store";
+import { ensureDesktopCatalogPrepared, hydrateStore, hydrateStoreOffline, probeDesktopCloudConnectivity, resumeOnlineSync, verifyDesktopOfflinePreparation } from "@/lib/store";
 import { LoginScreen, recordDesktopLoginStage } from "@/components/LoginScreen";
 
 declare global {
@@ -507,6 +507,7 @@ function RootComponent() {
             recordDesktopLoginStage("local_write_and_session", "success");
             currentPreparationStage = "validate_catalog_operations";
             recordDesktopLoginStage("validate_catalog_operations", "started");
+            await ensureDesktopCatalogPrepared(cached.accountId);
             await verifyDesktopOfflinePreparation(cached.accountId);
             recordDesktopLoginStage("validate_catalog_operations", "success");
             setPreparationMessage("Baixando as telas do PDV e de Operações...");
