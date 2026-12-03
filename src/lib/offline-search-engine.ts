@@ -21,7 +21,9 @@ type SearchMeta = {
   sum: number;
 };
 
-const META_DB = "mobflow-offline-search-meta";
+const ENVIRONMENT_ID = import.meta.env["VITE_MOBFLOW_ENVIRONMENT_ID"]?.trim() || "";
+const SEARCH_DB_SUFFIX = ENVIRONMENT_ID ? `-${ENVIRONMENT_ID}` : "";
+const META_DB = `mobflow-offline-search-meta${SEARCH_DB_SUFFIX}`;
 const META_STORE = "indexes";
 const SEARCH_SCHEMA = 1;
 const BATCH_SIZE = 500;
