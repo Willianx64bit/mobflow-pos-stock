@@ -79,7 +79,7 @@ No repositório GitHub `Willianx64bit/mobflow-pos-stock`, branch `production-dat
    - `MOBFLOW_SOURCE_DATABASE_URL`: connection string do papel owner da origem acima.
    - `MOBFLOW_TARGET_DATABASE_URL`: connection string do papel owner do destino PDV Production acima.
 2. Nunca colar essas connection strings no chat ou em arquivos do repositório.
-3. Em Actions → “MobFlow Production data transfer” → Run workflow, selecionar `production-data-transfer-20261203`.
+3. Em Actions → “MobFlow Production data transfer” → Run workflow, selecionar `main` no seletor do workflow. O próprio arquivo do workflow faz checkout explícito da branch `production-data-transfer-20261203` para executar o script revisado.
 4. Após a execução, revisar os fingerprints e o resultado final do job antes de conectar o Admin/PDV ao novo conjunto de dados.
 
 ## Estado atual
