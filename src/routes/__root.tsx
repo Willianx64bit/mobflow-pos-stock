@@ -210,6 +210,7 @@ function RootComponent() {
   const [preparationMessage, setPreparationMessage] = useState("Validando acesso da empresa...");
   const [authenticated, setAuthenticated] = useState(false);
   const [userLoginRequired, setUserLoginRequired] = useState(false);
+  const [preparationError, setPreparationError] = useState("");
 
   const prepareDesktopShellCache = async () => {
     if (!window.mobflowDesktop) return;
@@ -474,28 +475,44 @@ function RootComponent() {
   }
 
   if (userLoginRequired) {
-    return <LoginScreen mode="pdv" onLogin={async () => {
-      if (!window.mobflowDesktop) { setUserLoginRequired(false); return; }
-      setPreparationMessage("Baixando os dados necessários para PDV e Operações...");
-      setCheckingSession(true);
-      try {
-        await prepareDesktopShellCache();
-        await hydrateStore();
-        setPreparationMessage("Validando a cópia local desta empresa...");
-        const cached = await window.mobflowDesktop.getCachedAuthorizedSession?.();
-        if (!cached?.accountId) throw new Error("Não foi possível confirmar a autorização offline deste operador.");
-        await verifyDesktopOfflinePreparation(cached.accountId);
-        setPreparationMessage("Baixando as telas do PDV e de Operações...");
-        await prepareDesktopOfflineRoutes();
-        setUserLoginRequired(false);
-      } catch (error) {
-        console.error("MobFlow Desktop: preparação offline não concluída:", error);
-        setPreparationMessage(error instanceof Error ? error.message : "Não foi possível preparar os dados offline.");
-        throw error;
-      } finally {
-        setCheckingSession(false);
-      }
-    }} />;
+    return (
+      <div className="min-h-screen bg-background">
+        {preparationError && (
+          <div role="alert" className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-md rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">
+            <strong className="block">Não foi possível concluir a preparação do PDV.</strong>
+            <span className="mt-1 block">{preparationError}</span>
+            <span className="mt-2 block text-xs">Confira a conexão e tente novamente manualmente.</span>
+          </div>
+        )}
+        <LoginScreen mode="pdv" onLogin={async () => {
+          if (!window.mobflowDesktop) { setUserLoginRequired(false); return; }
+          setPreparationError("");
+          setPreparationMessage("Baixando os dados necessários para PDV e Operações...");
+          setCheckingSession(true);
+          try {
+            await prepareDesktopShellCache();
+            await hydrateStore();
+            setPreparationMessage("Validando a cópia local desta empresa...");
+            const cached = await window.mobflowDesktop.getCachedAuthorizedSession?.();
+            if (!cached?.accountId) throw new Error("Não foi possível confirmar a autorização offline deste operador.");
+            await verifyDesktopOfflinePreparation(cached.accountId);
+            setPreparationMessage("Baixando as telas do PDV e de Operações...");
+            await prepareDesktopOfflineRoutes();
+            setUserLoginRequired(false);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : "Não foi possível preparar os dados offline.";
+            console.error("MobFlow Desktop: preparação offline não concluída:", error);
+            // The preparation spinner temporarily unmounts LoginScreen. Suppress
+            // saved-password auto-login after failure so remounting cannot create
+            // an endless authenticate/download loop. The next manual submit clears it.
+            sessionStorage.setItem("mobflow-suppress-saved-login", "1");
+            setPreparationError(message);
+          } finally {
+            setCheckingSession(false);
+          }
+        }} />
+      </div>
+    );
   }
 
   return (
