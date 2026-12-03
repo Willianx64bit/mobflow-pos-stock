@@ -1,8 +1,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { APP_URL, APP_ORIGIN, resolveAppUrl } = require("../app-config.cjs");
+const { APP_ENVIRONMENT_ID, APP_URL, APP_ORIGIN, resolveAppUrl } = require("../app-config.cjs");
 
-test("desktop EXE defaults to the official MobFlow PDV Production domain", () => {
+test("desktop EXE is isolated to the official MobFlow PDV Production environment", () => {
+  assert.equal(APP_ENVIRONMENT_ID, "mobflow-pdv-production");
   assert.equal(APP_URL, "https://mobflow-pdv-production.vercel.app/");
   assert.equal(APP_ORIGIN, "https://mobflow-pdv-production.vercel.app");
 });
