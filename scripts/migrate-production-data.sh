@@ -4,14 +4,14 @@ set -eu
 # Normalize accidental whitespace around URI query-parameter names only.
 # This fixes e.g. "channel_binding =require" without printing or exposing credentials.
 normalize_database_url() {
-  printf '%s' "$1" | sed -E 's/([?&][^=?&]+)[[:space:]]+=/\\1=/g'
+  printf '%s' "$1" | sed -E 's/([?&][^=?&]+)[[:space:]]+=/\x5c1=/g'
 }
 SRC="$(normalize_database_url "$MOBFLOW_SOURCE_DATABASE_URL")"
 DST="$(normalize_database_url "$MOBFLOW_TARGET_DATABASE_URL")"
 
 # Pin each secret to the exact Neon compute endpoint BEFORE opening a connection.
-SRC_HOST="$(printf '%s\\n' "$SRC" | sed -E 's#^[^@]*@([^:/?]+).*#\\1#')"
-DST_HOST="$(printf '%s\\n' "$DST" | sed -E 's#^[^@]*@([^:/?]+).*#\\1#')"
+SRC_HOST="$(printf '%s\n' "$SRC" | sed -E 's#^[^@]*@([^:/?]+).*#\x5c1#')"
+DST_HOST="$(printf '%s\n' "$DST" | sed -E 's#^[^@]*@([^:/?]+).*#\x5c1#')"
 EXPECTED_SRC_HOST="ep-royal-silence-bdg5v3mp.c-8.us-east-2.aws.neon.tech"
 EXPECTED_DST_HOST="ep-royal-sound-beiho7cq.c-9.us-east-2.aws.neon.tech"
 case "$SRC_HOST" in
