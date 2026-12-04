@@ -1,8 +1,10 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
+import { ensureOnlineOperationsImport, parseOperationsSpreadsheet } from "@/lib/operations-spreadsheet-import";
 import { AppHeader } from "@/components/AppHeader";
-import { productHasBarcode, actions, useStore, type Product } from "@/lib/store";
+import { DraftPagination } from "@/components/DraftPagination";
+import { productHasBarcode, cacheImportedProducts, actions, confirmLastDomainCommand, hydrateStore, useStore, type Product } from "@/lib/store";
 import { ArrowLeft, CheckCircle2, PackagePlus, Search, Scale, Trash2, X, Pencil, Save, Download, Filter, Loader2, History } from "lucide-react";
 
 type DraftItem = { productId: string; mode: "somar" | "definir"; quantity: string };
@@ -18,10 +20,14 @@ export const Route = createFileRoute("/balanco-estoque")({
 function BalancoEstoque() {
   const navigate = useNavigate();
   const products = useStore((s) => s.products);
+  const productsById = useMemo(() => new Map(products.map((product) => [product.id, product])), [products]);
   const history = useStore((s) => s.stockAdjustments ?? []);
   const [query, setQuery] = useState("");
   const [quickInsert, setQuickInsert] = useState(false);
   const [drafts, setDrafts] = useState<DraftItem[]>([]);
+  const [draftPage, setDraftPage] = useState(0);
+  const safeDraftPage = Math.min(draftPage, Math.max(0, Math.ceil(drafts.length / 50) - 1));
+  const visibleDrafts = useMemo(() => drafts.slice(safeDraftPage * 50, (safeDraftPage + 1) * 50), [drafts, safeDraftPage]);
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -31,6 +37,8 @@ function BalancoEstoque() {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [operation, setOperation] = useState<"somar" | "definir">("somar");
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
+  const [importedSpreadsheet, setImportedSpreadsheet] = useState(false);
+  const [importingSpreadsheet, setImportingSpreadsheet] = useState(false);
 
   useEffect(() => {
     let permissions: string[] = [];
@@ -100,30 +108,42 @@ function BalancoEstoque() {
 
   const saveBatch = async () => {
     if (saving) return;
+    if (importedSpreadsheet) { try { await ensureOnlineOperationsImport(); } catch (onlineError) { setError(onlineError instanceof Error ? onlineError.message : "A confirmação da importação exige conexão com a internet."); return; } }
     if (!reason.trim()) { setError("O motivo do ajuste é obrigatório."); return; }
     if (!drafts.length) { setError("Adicione pelo menos um produto ao balanço."); return; }
     const payload: { productId: string; mode: "somar" | "definir"; quantity: number }[] = [];
+    // Validate the imported batch against an indexed catalog instead of
+    // searching 30k+ products again for every spreadsheet row.
     for (const draft of drafts) {
       if (!draft.quantity.trim()) { setError("Informe a quantidade ou o novo saldo de todos os produtos."); return; }
       const value = Number(draft.quantity.trim().replace(",", "."));
-      const product = products.find((p) => p.id === draft.productId);
-      if (!product || !Number.isFinite(value) || value < 0) { setError("Confira as quantidades informadas."); return; }
+      const product = productsById.get(draft.productId);
+      if (!product || !Number.isFinite(value) || value < 0 || (value === 0 && draft.mode === "somar")) { setError(draft.mode === "somar" && value === 0 ? "Para somar ao estoque, informe uma quantidade maior que zero." : "Confira as quantidades informadas."); return; }
       if (product.unit !== "kg" && !Number.isInteger(value)) { setError(`A quantidade de "${product.name}" precisa ser um número inteiro.`); return; }
       payload.push({ productId: draft.productId, mode: draft.mode, quantity: value });
     }
     setSaving(true);
     setError("");
-    await new Promise((resolve) => window.setTimeout(resolve, 2000));
-    const result = actions.applyStockAdjustmentBatch({ reason: reason.trim(), items: payload });
+    setMessage(`Enviando ${payload.length.toLocaleString("pt-BR")} produto(s) para confirmação no Neon...`);
+    const result = actions.applyStockAdjustmentBatch({ reason: reason.trim(), items: payload, requireOnline: importedSpreadsheet });
+    if (!result) { setSaving(false); setError("Não foi possível registrar o balanço. Confira os produtos e tente novamente."); return; }
+    try {
+      await confirmLastDomainCommand();
+    } catch (confirmationError) {
+      await hydrateStore().catch(() => undefined);
+      setSaving(false);
+      setError(confirmationError instanceof Error ? confirmationError.message : "O Neon não confirmou o ajuste de estoque.");
+      return;
+    }
     setSaving(false);
-    if (!result) { setError("Não foi possível registrar o balanço. Confira os produtos e tente novamente."); return; }
-    setMessage(`Balanço registrado com sucesso: ${drafts.length} produto(s) ajustado(s).`);
+    setMessage(`Ajuste de estoque confirmado pelo servidor: ${drafts.length} produto(s) ajustado(s).`);
     setDrafts([]);
     setReason("");
     setQuery("");
     setShowForm(false);
     setStep(1);
     setEditingProductId(null);
+    setImportedSpreadsheet(false);
   };
 
 
@@ -132,27 +152,51 @@ function BalancoEstoque() {
     worksheet["!cols"] = [{ wch: 20 }, { wch: 18 }];
     worksheet["!ref"] = "A1:B1000";
     for (let row = 2; row <= 1000; row++) {
-      worksheet[`A${row}`] = { t: "n", z: "0" };
+      worksheet[`A${row}`] = { t: "s", v: "", z: "@" };
       worksheet[`B${row}`] = { t: "n", z: "0.###" };
     }
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, "Importação");
     XLSX.writeFile(workbook, "modelo-importacao-produtos.xlsx");
   };
+
+  const handleSpreadsheetImport = async (file: File | null) => {
+    if (!file || importingSpreadsheet) return;
+    setImportingSpreadsheet(true);
+    setError(""); setMessage("Lendo planilha e localizando produtos no Neon...");
+    try {
+      await ensureOnlineOperationsImport();
+      const imported = await parseOperationsSpreadsheet(file, products, drafts.map((draft) => draft.productId), operation);
+      cacheImportedProducts(imported.map((item) => item.product));
+      setDraftPage(0);
+      setDrafts((old) => [...old, ...imported.map(({ productId, quantity }) => ({ productId, mode: operation, quantity: String(quantity) }))]);
+      setImportedSpreadsheet(true);
+      setMessage(`${imported.length} produto(s) importado(s). Confira o lote antes de confirmar.`);
+    } catch (importError) {
+      setMessage("");
+      setError(importError instanceof Error ? importError.message : "Não foi possível importar a planilha.");
+    } finally {
+      setImportingSpreadsheet(false);
+    }
+  };
+
   const fmtDate = (date: string) => {
     const parsed = new Date(date);
     return Number.isNaN(parsed.getTime()) ? date : parsed.toLocaleString("pt-BR");
   };
-  const [historyFrom, setHistoryFrom] = useState(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; });
-  const [historyTo, setHistoryTo] = useState(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; });
+  const [historyMonth, setHistoryMonth] = useState(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`; });
+  const [dateMode, setDateMode] = useState<"month"|"custom">("month");
+  const [historyFrom, setHistoryFrom] = useState(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-01`; });
+  const [historyTo, setHistoryTo] = useState(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(new Date(d.getFullYear(),d.getMonth()+1,0).getDate()).padStart(2,"0")}`; });
   const [historyMode, setHistoryMode] = useState("Todos");
+  const monthStart = `${historyMonth}-01`; const [monthYear,monthNumber] = historyMonth.split("-").map(Number); const monthEnd = historyMonth ? `${historyMonth}-${String(new Date(monthYear ?? 0,monthNumber ?? 1,0).getDate()).padStart(2,"0")}` : ""; const dateFrom = dateMode === "month" ? monthStart : historyFrom; const dateTo = dateMode === "month" ? monthEnd : historyTo;
   const filteredHistory = useMemo(() => history.filter((entry) => {
     const parsed = new Date(entry.date);
     if (Number.isNaN(parsed.getTime())) return false;
     const day = `${parsed.getFullYear()}-${String(parsed.getMonth()+1).padStart(2,"0")}-${String(parsed.getDate()).padStart(2,"0")}`;
     const modeMatches = historyMode === "Todos" || (historyMode === "somar" ? entry.items.every((item) => item.mode === "somar") : entry.items.every((item) => item.mode === "definir"));
-    return (!historyFrom || day >= historyFrom) && (!historyTo || day <= historyTo) && modeMatches;
-  }), [history, historyFrom, historyTo, historyMode]);
+    return (!dateFrom || day >= dateFrom) && (!dateTo || day <= dateTo) && modeMatches;
+  }), [history, dateFrom, dateTo, historyMode]);
 
   return (
     <div className="mfb-in min-h-screen bg-sky-50/35 p-4 md:p-6 xl:px-8 xl:py-8">
@@ -208,7 +252,7 @@ function BalancoEstoque() {
                 <p className="text-sm md:text-base text-muted-foreground">Operação: {operation === "somar" ? "Somar ao saldo atual" : "Definir novo saldo total"}</p>
               </div>
           <div className="mt-6">
-            <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-border bg-secondary/40 p-3"><div><p className="text-sm md:text-base font-semibold text-heading">Inserir rápido</p></div><button type="button" role="switch" aria-checked={quickInsert} onClick={() => { const enabling = !quickInsert; setQuickInsert(enabling); if (enabling) { setOperation("somar"); setDrafts((old) => old.map((d) => ({ ...d, mode: "somar" }))); } setQuery(""); setError(""); setMessage(""); }} aria-label="Ativar inserção rápida por código de barras" className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 ${quickInsert ? "bg-primary" : "bg-muted"}`}><span className={`pointer-events-none absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-md ring-1 ring-black/10 transition-all duration-200 ${quickInsert ? "left-[22px]" : "left-0.5"}`} /></button></div><div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-secondary/30 p-3"><div><p className="text-sm md:text-base font-semibold text-heading">Planilha de importação</p><p className="text-xs md:text-sm text-muted-foreground">Modelo vazio com as colunas CÓDIGO e QUANTIDADE.</p></div><button type="button" onClick={downloadImportTemplate} className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm md:text-base font-bold text-primary-foreground"><Download className="h-4 w-4"/>Baixar planilha modelo</button></div><label htmlFor="stock-product-search" className="mb-2 block text-sm md:text-base font-semibold text-heading">Adicionar produto</label>
+            <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-border bg-secondary/40 p-3"><div><div className="flex items-center gap-2"><p className="text-sm md:text-base font-semibold text-heading">Ação rápida</p>{quickInsert && <span className="text-[10px] font-bold tracking-wide text-emerald-600 dark:text-emerald-400">ATIVO</span>}</div></div><button type="button" role="switch" aria-checked={quickInsert} onClick={() => { const enabling = !quickInsert; setQuickInsert(enabling); if (enabling) { setOperation("somar"); setDrafts((old) => old.map((d) => ({ ...d, mode: "somar" }))); } setQuery(""); setError(""); setMessage(""); }} aria-label="Ativar inserção rápida por código de barras" className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 ${quickInsert ? "bg-emerald-600" : "bg-muted"}`}><span className={`pointer-events-none absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-md ring-1 ring-black/10 transition-all duration-200 ${quickInsert ? "left-[22px]" : "left-0.5"}`} /></button></div><div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-secondary/30 p-3"><div><p className="text-sm md:text-base font-semibold text-heading">Planilha de importação</p><p className="text-xs md:text-sm text-muted-foreground">Modelo vazio com as colunas CÓDIGO e QUANTIDADE.</p></div><button type="button" onClick={downloadImportTemplate} className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm md:text-base font-bold text-primary-foreground"><Download className="h-4 w-4"/>Baixar planilha modelo</button><label aria-disabled={importingSpreadsheet} className={`inline-flex items-center gap-2 rounded-xl border border-primary px-4 py-2.5 text-sm md:text-base font-bold text-primary ${importingSpreadsheet?"cursor-wait opacity-70":"cursor-pointer"}`}>{importingSpreadsheet?<><Loader2 className="h-4 w-4 animate-spin"/>Importando...</>:"Importar planilha"}<input type="file" accept=".xlsx,.xls,.csv" disabled={importingSpreadsheet} className="sr-only" onChange={e=>{void handleSpreadsheetImport(e.target.files?.[0]??null);e.currentTarget.value="";}}/></label></div><label htmlFor="stock-product-search" className="mb-2 block text-sm md:text-base font-semibold text-heading">Adicionar produto</label>
             <div className="relative flex gap-2">
               <div className="relative min-w-0 flex-1">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -251,9 +295,10 @@ function BalancoEstoque() {
               <span className="rounded-full bg-secondary px-3 py-1 text-xs md:text-sm font-semibold text-secondary-foreground">{drafts.length} produto(s)</span>
             </div>
             {drafts.length === 0 ? null : (
+              <>
               <div className="space-y-3">
-                {drafts.map((draft) => {
-                  const product = products.find((p) => p.id === draft.productId);
+                {visibleDrafts.map((draft) => {
+                  const product = productsById.get(draft.productId);
                   if (!product) return null;
                   return (
                     <div key={draft.productId} className="flex items-center gap-3 rounded-xl border border-border bg-background px-3 py-3">
@@ -267,6 +312,8 @@ function BalancoEstoque() {
                   );
                 })}
               </div>
+              <DraftPagination total={drafts.length} page={safeDraftPage} onPageChange={setDraftPage} />
+              </>
             )}
           </div>
 
@@ -275,7 +322,7 @@ function BalancoEstoque() {
           ) : null}
           {editingProductId && (() => {
             const draft = drafts.find((d) => d.productId === editingProductId);
-            const product = products.find((p) => p.id === editingProductId);
+            const product = productsById.get(editingProductId);
             if (!draft || !product) return null;
             const raw = draft.quantity.trim();
             const value = raw ? Number(raw.replace(",", ".")) : NaN;
@@ -311,7 +358,7 @@ function BalancoEstoque() {
             <button type="button" onClick={() => {
               if (!drafts.length) { setError("Adicione pelo menos um produto ao balanço."); return; }
               for (const draft of drafts) {
-                const product = products.find((p) => p.id === draft.productId);
+                const product = productsById.get(draft.productId);
                 const value = Number(draft.quantity.trim().replace(",", "."));
                 if (!draft.quantity.trim() || !product || !Number.isFinite(value) || value < 0 || (product.unit !== "kg" && !Number.isInteger(value))) {
                   setError("Confira as quantidades de todos os produtos antes de continuar."); return;
@@ -333,8 +380,8 @@ function BalancoEstoque() {
                 <thead className="bg-secondary/70 text-xs md:text-sm uppercase tracking-wide text-muted-foreground"><tr>
                   <th className="px-3 py-3 text-left">Produto</th><th className="px-3 py-3 text-center">Saldo atual</th><th className="px-3 py-3 text-center">Qtd. informada</th><th className="px-3 py-3 text-center">Diferença</th><th className="px-3 py-3 text-right">Valor de custo</th>
                 </tr></thead>
-                <tbody>{drafts.map((draft) => {
-                  const product = products.find((p) => p.id === draft.productId);
+                <tbody>{visibleDrafts.map((draft) => {
+                  const product = productsById.get(draft.productId);
                   if (!product) return null;
                   const value = Number(draft.quantity.trim().replace(",", ".")) || 0;
                   const nextStock = draft.mode === "somar" ? product.stock + value : value;
@@ -352,6 +399,7 @@ function BalancoEstoque() {
                 })}</tbody>
               </table>
             </div>
+            <DraftPagination total={drafts.length} page={safeDraftPage} onPageChange={setDraftPage} />
             <div className="flex flex-col-reverse gap-3 sm:flex-row">
               <button type="button" onClick={() => { setStep(2); setError(""); setMessage(""); }} disabled={saving} className="inline-flex items-center justify-center gap-2 rounded-xl bg-secondary px-4 py-3 font-semibold text-secondary-foreground"><ArrowLeft className="h-4 w-4" />Voltar para produtos</button>
               <button type="button" onClick={saveBatch} disabled={saving || drafts.length === 0} className="flex-1 rounded-xl bg-primary py-3.5 font-bold text-primary-foreground disabled:opacity-60">
@@ -368,7 +416,7 @@ function BalancoEstoque() {
               <h1 className="font-display text-xl tracking-wide text-heading md:text-2xl">BALANÇO DE ESTOQUE</h1>
               
             </div>
-            <button type="button" onClick={() => { setShowForm(true); setStep(1); setDrafts([]); setReason(""); setOperation("somar"); setError(""); setMessage(""); setQuery(""); }} className="shrink-0 rounded-xl bg-primary px-5 py-3 font-bold text-primary-foreground">Novo +</button>
+            <button type="button" onClick={() => { setShowForm(true); setStep(1); setDrafts([]); setImportedSpreadsheet(false); setReason(""); setOperation("somar"); setError(""); setMessage(""); setQuery(""); }} className="shrink-0 rounded-xl bg-primary px-5 py-3 font-bold text-primary-foreground">Novo +</button>
           </div>
         )}
 
@@ -382,9 +430,9 @@ function BalancoEstoque() {
             <summary className="flex cursor-pointer select-none items-center gap-2 text-sm md:text-base font-semibold text-heading"><Filter className="h-4 w-4" />Filtrar</summary>
             <div className="mt-3 grid gap-3 rounded-xl border border-border bg-background p-3 sm:grid-cols-2 lg:grid-cols-4 sm:items-end">
               <label className="block text-sm md:text-base font-medium"><span className="mb-1 block">Tipo de balanço</span><select value={historyMode} onChange={(e) => setHistoryMode(e.target.value)} className="field w-full text-base md:text-lg"><option value="Todos">Todos os tipos</option><option value="somar">Somar ao saldo atual</option><option value="definir">Definir novo saldo total</option></select></label>
-              <label className="block text-sm md:text-base font-medium"><span className="mb-1 block">Data inicial</span><input type="date" value={historyFrom} onChange={(e) => setHistoryFrom(e.target.value)} className="field w-full text-base md:text-lg" /></label>
-              <label className="block text-sm md:text-base font-medium"><span className="mb-1 block">Data final</span><input type="date" value={historyTo} min={historyFrom || undefined} onChange={(e) => setHistoryTo(e.target.value)} className="field w-full text-base md:text-lg" /></label>
-              <button type="button" onClick={() => { const d = new Date(); const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; setHistoryFrom(today); setHistoryTo(today); setHistoryMode("Todos"); }} className="rounded-xl bg-secondary px-4 py-2.5 text-sm md:text-base font-semibold">Limpar filtro</button>
+              <label className="block text-sm md:text-base font-medium"><span className="mb-1 block">Período</span><select value={dateMode} onChange={(e) => setDateMode(e.target.value as "month"|"custom")} className="field w-full text-base md:text-lg"><option value="month">Mês</option><option value="custom">Data personalizada</option></select></label>
+              {dateMode === "month" ? <label className="block text-sm md:text-base font-medium"><span className="mb-1 block">Mês</span><input type="month" value={historyMonth} onChange={(e) => setHistoryMonth(e.target.value)} className="field w-full text-base md:text-lg" /></label> : <><label className="block text-sm md:text-base font-medium"><span className="mb-1 block">Data inicial</span><input type="date" value={historyFrom} onChange={(e) => setHistoryFrom(e.target.value)} className="field w-full text-base md:text-lg" /></label><label className="block text-sm md:text-base font-medium"><span className="mb-1 block">Data final</span><input type="date" value={historyTo} min={historyFrom || undefined} onChange={(e) => setHistoryTo(e.target.value)} className="field w-full text-base md:text-lg" /></label></>}
+              <button type="button" onClick={() => { const d = new Date(); const month = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`; setHistoryMonth(month); setDateMode("month"); setHistoryFrom(`${month}-01`); setHistoryTo(`${month}-${String(new Date(d.getFullYear(),d.getMonth()+1,0).getDate()).padStart(2,"0")}`); setHistoryMode("Todos"); }} className="rounded-xl bg-secondary px-4 py-2.5 text-sm md:text-base font-semibold">Limpar filtro</button>
             </div>
             </details>
             </div>
