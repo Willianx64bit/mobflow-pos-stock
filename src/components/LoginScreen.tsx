@@ -338,10 +338,10 @@ export function LoginScreen({ onLogin, onClose, mode = "empresa" }: { onLogin: (
         const authResult = await withTimeout(
           mobflowAuthClient.signIn.email(
             { email, password },
-            { fetchOptions: { headers: {
+            { headers: {
               "X-MobFlow-Device": getMobFlowDeviceId(),
               "X-MobFlow-Login-Verification": String(validation.loginVerificationToken || ""),
-            } } },
+            } },
           ),
           15000,
         );
