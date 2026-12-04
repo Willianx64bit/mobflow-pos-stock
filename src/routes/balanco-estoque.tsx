@@ -284,7 +284,6 @@ function BalancoEstoque() {
                   </button>
                 ))}
               </div>
-              <DraftPagination total={drafts.length} page={safeDraftPage} onPageChange={setDraftPage} />
             )}
           </div>
 
@@ -310,6 +309,7 @@ function BalancoEstoque() {
                   );
                 })}
               </div>
+              <DraftPagination total={drafts.length} page={safeDraftPage} onPageChange={setDraftPage} />
             )}
           </div>
 
