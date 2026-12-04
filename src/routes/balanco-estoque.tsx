@@ -26,8 +26,8 @@ function BalancoEstoque() {
   const [quickInsert, setQuickInsert] = useState(false);
   const [drafts, setDrafts] = useState<DraftItem[]>([]);
   const [draftPage, setDraftPage] = useState(0);
-  const visibleDrafts = useMemo(() => drafts.slice(draftPage * 50, (draftPage + 1) * 50), [drafts, draftPage]);
-  useEffect(() => { setDraftPage((current) => Math.min(current, Math.max(0, Math.ceil(drafts.length / 50) - 1))); }, [drafts.length]);
+  const safeDraftPage = Math.min(draftPage, Math.max(0, Math.ceil(drafts.length / 50) - 1));
+  const visibleDrafts = useMemo(() => drafts.slice(safeDraftPage * 50, (safeDraftPage + 1) * 50), [drafts, safeDraftPage]);
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -312,7 +312,7 @@ function BalancoEstoque() {
                   );
                 })}
               </div>
-              <DraftPagination total={drafts.length} page={draftPage} onPageChange={setDraftPage} />
+              <DraftPagination total={drafts.length} page={safeDraftPage} onPageChange={setDraftPage} />
               </>
             )}
           </div>
@@ -399,7 +399,7 @@ function BalancoEstoque() {
                 })}</tbody>
               </table>
             </div>
-            <DraftPagination total={drafts.length} page={draftPage} onPageChange={setDraftPage} />
+            <DraftPagination total={drafts.length} page={safeDraftPage} onPageChange={setDraftPage} />
             <div className="flex flex-col-reverse gap-3 sm:flex-row">
               <button type="button" onClick={() => { setStep(2); setError(""); setMessage(""); }} disabled={saving} className="inline-flex items-center justify-center gap-2 rounded-xl bg-secondary px-4 py-3 font-semibold text-secondary-foreground"><ArrowLeft className="h-4 w-4" />Voltar para produtos</button>
               <button type="button" onClick={saveBatch} disabled={saving || drafts.length === 0} className="flex-1 rounded-xl bg-primary py-3.5 font-bold text-primary-foreground disabled:opacity-60">
