@@ -33,6 +33,7 @@ on:
       - "src/routes/baixa-produtos.tsx"
       - "src/routes/balanco-estoque.tsx"
       - "src/components/LoginScreen.tsx"
+      - "src/lib/server/auth-security.ts"
       - "src/components/AppHeader.tsx"
       - "src/lib/store.ts"
       - "src/routes/movimentacoes-estoque.tsx"
