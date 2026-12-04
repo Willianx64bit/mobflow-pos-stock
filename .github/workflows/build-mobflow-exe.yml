@@ -37,6 +37,7 @@ on:
       - "src/lib/store.ts"
       - "src/routes/movimentacoes-estoque.tsx"
       - "src/routes/api/mobflow/stock-movements/list.ts"
+      - "src/routes/api/mobflow/stock.ts"
       - "src/test/mobflow-stock-movements-list-api.test.ts"
       - "src/lib/sync-outbox.ts"
       - "src/lib/sync-event-apply.ts"
