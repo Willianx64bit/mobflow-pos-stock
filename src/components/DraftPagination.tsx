@@ -1,5 +1,3 @@
-import type { ReactNode } from "react";
-
 type DraftPaginationProps = {
   total: number;
   page: number;
