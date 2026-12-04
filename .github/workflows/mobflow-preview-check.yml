@@ -50,7 +50,7 @@ jobs:
 
   authenticated-preview-smoke:
     name: Authenticated Preview login smoke test
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event_name == 'deployment_status' && github.event.deployment_status.state == 'success' && github.event.deployment.ref == 'migration/neon-preparation')
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'deployment_status' && github.event.deployment_status.state == 'success' && github.event.deployment.ref == 'migration/neon-preparation')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -65,9 +65,9 @@ jobs:
           mkdir -p node_modules
           ln -s /tmp/mobflow-playwright/node_modules/playwright node_modules/playwright
           /tmp/mobflow-playwright/node_modules/.bin/playwright install --with-deps chromium
-      - name: Login to the migration Preview
+      - name: Login to the official MobFlow Preview
         env:
-          MOBFLOW_PREVIEW_URL: ${{ inputs.preview_url || 'https://mobflow-pos-stock-git-migration-neon-preparation-willianx64bit.vercel.app' }}
+          MOBFLOW_PREVIEW_URL: ${{ inputs.preview_url || 'https://mobflow-pdv-gestao.vercel.app' }}
           MOBFLOW_TEST_USERNAME: ${{ secrets.MOBFLOW_TEST_USERNAME }}
           MOBFLOW_TEST_PASSWORD: ${{ secrets.MOBFLOW_TEST_PASSWORD }}
           MOBFLOW_TEST_CNPJ: ${{ secrets.MOBFLOW_TEST_CNPJ }}
@@ -83,7 +83,7 @@ jobs:
 
   preview-browser-smoke:
     name: Real browser smoke test on PDV Preview
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event_name == 'deployment_status' && github.event.deployment_status.state == 'success' && github.event.deployment.ref == 'migration/neon-preparation')
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'deployment_status' && github.event.deployment_status.state == 'success' && github.event.deployment.ref == 'migration/neon-preparation')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -98,9 +98,9 @@ jobs:
           mkdir -p node_modules
           ln -s /tmp/mobflow-playwright/node_modules/playwright node_modules/playwright
           /tmp/mobflow-playwright/node_modules/.bin/playwright install --with-deps chromium
-      - name: Open the migration Preview and inspect browser errors
+      - name: Open the official MobFlow Preview and inspect browser errors
         env:
-          MOBFLOW_PREVIEW_URL: ${{ inputs.preview_url || 'https://mobflow-pos-stock-git-migration-neon-preparation-willianx64bit.vercel.app' }}
+          MOBFLOW_PREVIEW_URL: ${{ inputs.preview_url || 'https://mobflow-pdv-gestao.vercel.app' }}
         run: node scripts/preview-smoke.mjs
       - name: Upload browser evidence
         if: always()
