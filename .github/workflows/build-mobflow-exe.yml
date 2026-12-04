@@ -112,6 +112,8 @@ jobs:
           MOBFLOW_DESKTOP_BUILD: "1"
           # Separate Production localStorage and IndexedDB from every legacy/Preview cache.
           VITE_MOBFLOW_ENVIRONMENT_ID: "mobflow-pdv-production"
+          # Public Turnstile site key required by the locally packaged Electron shell.
+          VITE_TURNSTILE_SITE_KEY: "0x4AAAAAAGdOaLvGUJsf0A6y"
           # Never point the official desktop app at the isolated Preview branch.
           # Set this GitHub Actions variable only to the production Neon Realtime URL.
           # If it is unset, the app uses the incremental event-polling fallback.
