@@ -147,13 +147,13 @@ SELECT
                 'name', m.product_name,
                 'unit', m.unit,
                 'mode', COALESCE((
-                  SELECT CASE WHEN event.payload->>'mode'='definir' THEN 'definir' ELSE 'somar' END
-                  FROM public.mobflow_sync_events event
-                  WHERE event.tenant_id=m.tenant_id
-                    AND event.entity_type='product'
-                    AND event.entity_id=m.product_id
-                    AND event.payload->>'operationId'=m.operation_id
-                  ORDER BY event.sequence DESC
+                  SELECT CASE WHEN sync_event.payload->>'mode'='definir' THEN 'definir' ELSE 'somar' END
+                  FROM public.mobflow_sync_events sync_event
+                  WHERE sync_event.tenant_id=m.tenant_id
+                    AND sync_event.entity_type='product'
+                    AND sync_event.entity_id=m.product_id
+                    AND sync_event.payload->>'operationId'=m.operation_id
+                  ORDER BY sync_event.sequence DESC
                   LIMIT 1
                 ), CASE WHEN m.delta=m.quantity THEN 'somar' ELSE 'definir' END),
                 'quantity', m.quantity,
