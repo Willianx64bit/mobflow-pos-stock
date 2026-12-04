@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { ensureOnlineOperationsImport, parseOperationsSpreadsheet } from "@/lib/operations-spreadsheet-import";
 import { AppHeader } from "@/components/AppHeader";
+import { DraftPagination } from "@/components/DraftPagination";
 import { productHasBarcode, cacheImportedProducts, actions, confirmLastDomainCommand, hydrateStore, useStore, type Product } from "@/lib/store";
 import { ArrowLeft, CheckCircle2, PackagePlus, Search, Scale, Trash2, X, Pencil, Save, Download, Filter, Loader2, History } from "lucide-react";
 
@@ -20,6 +21,9 @@ function BalancoEstoque() {
   const navigate = useNavigate();
   const products = useStore((s) => s.products);
   const productsById = useMemo(() => new Map(products.map((product) => [product.id, product])), [products]);
+  const [draftPage, setDraftPage] = useState(0);
+  const visibleDrafts = useMemo(() => drafts.slice(draftPage * 50, (draftPage + 1) * 50), [drafts, draftPage]);
+  useEffect(() => { setDraftPage((current) => Math.min(current, Math.max(0, Math.ceil(drafts.length / 50) - 1))); }, [drafts.length]);
   const history = useStore((s) => s.stockAdjustments ?? []);
   const [query, setQuery] = useState("");
   const [quickInsert, setQuickInsert] = useState(false);
@@ -164,6 +168,7 @@ function BalancoEstoque() {
       await ensureOnlineOperationsImport();
       const imported = await parseOperationsSpreadsheet(file, products, drafts.map((draft) => draft.productId), operation);
       cacheImportedProducts(imported.map((item) => item.product));
+      setDraftPage(0);
       setDrafts((old) => [...old, ...imported.map(({ productId, quantity }) => ({ productId, mode: operation, quantity: String(quantity) }))]);
       setImportedSpreadsheet(true);
       setMessage(`${imported.length} produto(s) importado(s). Confira o lote antes de confirmar.`);
@@ -291,7 +296,7 @@ function BalancoEstoque() {
             </div>
             {drafts.length === 0 ? null : (
               <div className="space-y-3">
-                {drafts.map((draft) => {
+                {visibleDrafts.map((draft) => {
                   const product = productsById.get(draft.productId);
                   if (!product) return null;
                   return (
@@ -306,6 +311,7 @@ function BalancoEstoque() {
                   );
                 })}
               </div>
+              <DraftPagination total={drafts.length} page={draftPage} onPageChange={setDraftPage} />
             )}
           </div>
 
@@ -372,7 +378,7 @@ function BalancoEstoque() {
                 <thead className="bg-secondary/70 text-xs md:text-sm uppercase tracking-wide text-muted-foreground"><tr>
                   <th className="px-3 py-3 text-left">Produto</th><th className="px-3 py-3 text-center">Saldo atual</th><th className="px-3 py-3 text-center">Qtd. informada</th><th className="px-3 py-3 text-center">Diferença</th><th className="px-3 py-3 text-right">Valor de custo</th>
                 </tr></thead>
-                <tbody>{drafts.map((draft) => {
+                <tbody>{visibleDrafts.map((draft) => {
                   const product = productsById.get(draft.productId);
                   if (!product) return null;
                   const value = Number(draft.quantity.trim().replace(",", ".")) || 0;
@@ -391,6 +397,7 @@ function BalancoEstoque() {
                 })}</tbody>
               </table>
             </div>
+            <DraftPagination total={drafts.length} page={draftPage} onPageChange={setDraftPage} />
             <div className="flex flex-col-reverse gap-3 sm:flex-row">
               <button type="button" onClick={() => { setStep(2); setError(""); setMessage(""); }} disabled={saving} className="inline-flex items-center justify-center gap-2 rounded-xl bg-secondary px-4 py-3 font-semibold text-secondary-foreground"><ArrowLeft className="h-4 w-4" />Voltar para produtos</button>
               <button type="button" onClick={saveBatch} disabled={saving || drafts.length === 0} className="flex-1 rounded-xl bg-primary py-3.5 font-bold text-primary-foreground disabled:opacity-60">
