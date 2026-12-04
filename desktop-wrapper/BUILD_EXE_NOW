@@ -18,3 +18,5 @@ Build EXE após correção da importação de planilhas: 2026-11-28T23:47:00Z
 
 [build-exe] Rebuild Windows EXE with queued login lock correction bb31bd5 - 2026-12-03
 [build-exe] Rebuild Windows EXE with 50-item pagination for Baixa, Transferências, Balanço and Neon import batches - 2026-12-04
+
+[build-exe] Rebuild after replacing stale Turnstile reset with safe widget recreation - 2026-12-04
