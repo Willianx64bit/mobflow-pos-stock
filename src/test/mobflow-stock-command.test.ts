@@ -78,6 +78,11 @@ describe("Neon stock commands",()=>{
   expect(rows[0].payload).toMatchObject({operationType:"adjustment",stockAfter:15,mode:"definir"});
   expect(rows[1].payload).toMatchObject({itemCount:1,operationType:"adjustment"});
   expect(Buffer.byteLength(JSON.stringify(rows[1].payload),"utf8")).toBeLessThan(131072);
+  const historyWrite=client.query.mock.calls.find(c=>String(c[0]).includes("UPDATE public.app_state SET state=jsonb_set")&&String(c[0]).includes("stockAdjustments"));
+  expect(historyWrite).toBeTruthy();
+  const savedAdjustment=JSON.parse(String(historyWrite?.[1]?.[1]))[0];
+  expect(savedAdjustment).toMatchObject({id:"op-large-count",reason:"Balanço",operator:"Gerente"});
+  expect(savedAdjustment.items[0]).toMatchObject({productId:"p1",mode:"definir",quantity:15,previousStock:10,newStock:15});
   expect(client.query.mock.calls.filter(c=>String(c[0]).includes("UPDATE public.products"))).toHaveLength(1);
   expect(client.query.mock.calls.filter(c=>String(c[0]).includes("INSERT INTO public.stock_movements"))).toHaveLength(1);
  });

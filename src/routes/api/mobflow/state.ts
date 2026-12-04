@@ -135,6 +135,35 @@ SELECT
             WHERE e.tenant_id=scope.owner_id AND e.entity_type='stock_operation'
               AND e.payload->>'operationType'='adjustment'
               AND jsonb_typeof(e.payload->'stockAdjustment')='object'
+            UNION ALL
+            SELECT jsonb_build_object(
+              'id', m.operation_id,
+              'date', max(m.occurred_at),
+              'reason', max(COALESCE(m.details,'')),
+              'operator', max(COALESCE(m.operator_snapshot,'')),
+              'items', jsonb_agg(jsonb_build_object(
+                'productId', m.product_id,
+                'code', COALESCE(m.product_code,''),
+                'name', m.product_name,
+                'unit', m.unit,
+                'mode', COALESCE((
+                  SELECT CASE WHEN sync_event.payload->>'mode'='definir' THEN 'definir' ELSE 'somar' END
+                  FROM public.mobflow_sync_events sync_event
+                  WHERE sync_event.tenant_id=m.tenant_id
+                    AND sync_event.entity_type='product'
+                    AND sync_event.entity_id=m.product_id
+                    AND sync_event.payload->>'operationId'=m.operation_id
+                  ORDER BY sync_event.sequence DESC
+                  LIMIT 1
+                ), CASE WHEN m.delta=m.quantity THEN 'somar' ELSE 'definir' END),
+                'quantity', m.quantity,
+                'previousStock', m.stock_before,
+                'newStock', m.stock_after
+              ) ORDER BY m.line_key)
+            ) AS entry, -1 AS priority
+            FROM public.stock_movements m
+            WHERE m.tenant_id=scope.owner_id AND m.operation_type='adjustment'
+            GROUP BY m.tenant_id,m.operation_id
           ) source
           WHERE jsonb_typeof(source.entry)='object'
           ORDER BY COALESCE(NULLIF(source.entry->>'id',''),md5(source.entry::text)), source.priority DESC
