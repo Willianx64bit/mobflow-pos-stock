@@ -20,7 +20,8 @@ export const Route = createFileRoute("/balanco-estoque")({
 function BalancoEstoque() {
   const navigate = useNavigate();
   const products = useStore((s) => s.products);
-  const productsById = useMemo(() => new Map(products.map((product) => [product.id, product])), [products]);
+  const [searchResults, setSearchResults] = useState<Product[]>([]);
+  const productsById = useMemo(() => new Map([...products, ...searchResults].map((product) => [product.id, product])), [products, searchResults]);
   const history = useStore((s) => s.stockAdjustments ?? []);
   const [query, setQuery] = useState("");
   const [quickInsert, setQuickInsert] = useState(false);
@@ -51,17 +52,32 @@ function BalancoEstoque() {
     if (sessionStorage.getItem("mobflow-management") !== "1" && !hasOperationsPermission) navigate({ to: "/gerencia" });
   }, [navigate]);
 
-  const results = useMemo(() => {
-    const q = query.trim().toLocaleLowerCase();
-    if (!q) return [];
-    return products.filter((p) =>
-      (p.code.toLocaleLowerCase().includes(q) || (p.barcodes ?? []).some(code => code.toLocaleLowerCase().includes(q))) ||
-      p.name.toLocaleLowerCase().includes(q) ||
-      (p.ref ?? "").toLocaleLowerCase().includes(q)
-    ).slice(0, 8);
-  }, [products, query]);
+  useEffect(() => {
+    const term = query.trim();
+    if (!term) {
+      setSearchResults([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void actions.loadStockCatalogPage(term, null, false, 8)
+        .then((page) => {
+          if (!cancelled) setSearchResults(page.products.filter((product) => product.active !== false));
+        })
+        .catch(() => {
+          if (!cancelled) setSearchResults([]);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [query]);
+
+  const results = searchResults;
 
   const addProduct = (product: Product) => {
+    actions.applyCatalogProducts([product]);
     const existing = drafts.find((d) => d.productId === product.id);
     if (quickInsert) {
       const current = existing ? Number(existing.quantity.trim().replace(",", ".")) || 0 : 0;
