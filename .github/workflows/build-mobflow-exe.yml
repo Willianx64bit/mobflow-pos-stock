@@ -31,6 +31,7 @@ on:
       - "src/routes/vendas.tsx"
       - "src/routes/transferencias.tsx"
       - "src/routes/baixa-produtos.tsx"
+      - "src/routes/balanco-estoque.tsx"
       - "src/components/LoginScreen.tsx"
       - "src/components/AppHeader.tsx"
       - "src/lib/store.ts"
