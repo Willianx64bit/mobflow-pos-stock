@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { PoolClient } from "@neondatabase/serverless";
 
 const WINDOW_MINUTES = 30;
@@ -37,6 +37,51 @@ function deviceId(request: Request): string {
 
 function usernameKey(username: string): string {
   return username.trim().toLowerCase().replace(/@accounts\.mobflow\.local$/i, "");
+}
+
+/**
+ * Short-lived proof that the company-login endpoint already checked the
+ * password, account status, company and any required Turnstile challenge.
+ * Direct Better Auth sign-ins without this proof retain the normal risk check.
+ */
+export function createLoginVerificationProof(request: Request, username: string): string {
+  const secret = process.env["BETTER_AUTH_SECRET"]?.trim();
+  const device = deviceId(request);
+  if (!secret || device === "unknown") {
+    throw new Error("Cannot issue a login verification proof without a secret and device identity.");
+  }
+  const payload = Buffer.from(JSON.stringify({
+    username: usernameKey(username),
+    device,
+    expiresAt: Date.now() + 90_000,
+  })).toString("base64url");
+  const signature = createHmac("sha256", secret).update(payload, "utf8").digest("base64url");
+  return payload + "." + signature;
+}
+
+export function verifyLoginVerificationProof(request: Request, username: string, proof: string): boolean {
+  const secret = process.env["BETTER_AUTH_SECRET"]?.trim();
+  if (!secret || !proof || proof.length > 2048) return false;
+  const [payload, suppliedSignature, ...extra] = proof.split(".");
+  if (!payload || !suppliedSignature || extra.length) return false;
+  const expectedSignature = createHmac("sha256", secret).update(payload, "utf8").digest();
+  let actualSignature: Buffer;
+  try { actualSignature = Buffer.from(suppliedSignature, "base64url"); } catch { return false; }
+  if (actualSignature.length !== expectedSignature.length ||
+      !timingSafeEqual(actualSignature, expectedSignature)) return false;
+  try {
+    const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+      username?: unknown; device?: unknown; expiresAt?: unknown;
+    };
+    return decoded.username === usernameKey(username) &&
+      decoded.device === deviceId(request) &&
+      decoded.device !== "unknown" &&
+      typeof decoded.expiresAt === "number" &&
+      decoded.expiresAt >= Date.now() &&
+      decoded.expiresAt <= Date.now() + 90_000;
+  } catch {
+    return false;
+  }
 }
 
 export async function acquireLoginAttemptLock(client: PoolClient, username: string): Promise<string | null> {
