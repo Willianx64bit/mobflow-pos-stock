@@ -7,11 +7,11 @@ type ImportRow = { productId: string; quantity: number; product: ImportProduct }
 async function lookupProductsByCodes(codes: string[]): Promise<ImportProduct[]> {
   if (!codes.length) return [];
   const batches: string[][] = [];
-  for (let index = 0; index < codes.length; index += 100) batches.push(codes.slice(index, index + 100));
+  for (let index = 0; index < codes.length; index += 50) batches.push(codes.slice(index, index + 50));
   const results: ImportProduct[] = [];
   for (let index = 0; index < batches.length; index += 4) {
     const pages = await Promise.all(batches.slice(index, index + 4).map(async (batch) => {
-      const params = new URLSearchParams({ limit: "100", codes: JSON.stringify(batch) });
+      const params = new URLSearchParams({ limit: "50", codes: JSON.stringify(batch) });
       const response = await fetch("/api/mobflow/products?" + params.toString(), { cache: "no-store", credentials: "include" });
       const body = await response.json().catch(() => ({}));
       if (!response.ok || body?.ok !== true || !Array.isArray(body?.products)) {
