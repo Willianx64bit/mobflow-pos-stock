@@ -219,7 +219,7 @@ describe("MobFlow persistent authentication security", () => {
 
     await expect(verifyCompanyLoginCaptcha(desktopRequest, "turnstile-token")).resolves.toBe(true);
     await expect(verifyCompanyLoginCaptcha(ordinaryRequest, "turnstile-token")).resolves.toBe(false);
-    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("rejects Turnstile when Siteverify returns another hostname", async () => {
