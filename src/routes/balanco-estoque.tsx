@@ -21,13 +21,13 @@ function BalancoEstoque() {
   const navigate = useNavigate();
   const products = useStore((s) => s.products);
   const productsById = useMemo(() => new Map(products.map((product) => [product.id, product])), [products]);
-  const [draftPage, setDraftPage] = useState(0);
-  const visibleDrafts = useMemo(() => drafts.slice(draftPage * 50, (draftPage + 1) * 50), [drafts, draftPage]);
-  useEffect(() => { setDraftPage((current) => Math.min(current, Math.max(0, Math.ceil(drafts.length / 50) - 1))); }, [drafts.length]);
   const history = useStore((s) => s.stockAdjustments ?? []);
   const [query, setQuery] = useState("");
   const [quickInsert, setQuickInsert] = useState(false);
   const [drafts, setDrafts] = useState<DraftItem[]>([]);
+  const [draftPage, setDraftPage] = useState(0);
+  const visibleDrafts = useMemo(() => drafts.slice(draftPage * 50, (draftPage + 1) * 50), [drafts, draftPage]);
+  useEffect(() => { setDraftPage((current) => Math.min(current, Math.max(0, Math.ceil(drafts.length / 50) - 1))); }, [drafts.length]);
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -295,6 +295,7 @@ function BalancoEstoque() {
               <span className="rounded-full bg-secondary px-3 py-1 text-xs md:text-sm font-semibold text-secondary-foreground">{drafts.length} produto(s)</span>
             </div>
             {drafts.length === 0 ? null : (
+              <>
               <div className="space-y-3">
                 {visibleDrafts.map((draft) => {
                   const product = productsById.get(draft.productId);
@@ -312,6 +313,7 @@ function BalancoEstoque() {
                 })}
               </div>
               <DraftPagination total={drafts.length} page={draftPage} onPageChange={setDraftPage} />
+              </>
             )}
           </div>
 
