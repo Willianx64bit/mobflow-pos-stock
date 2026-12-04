@@ -7,6 +7,7 @@ import {
   recordLoginSuccess,
   acquireLoginAttemptLock,
   releaseLoginAttemptLock,
+  verifyLoginVerificationProof,
 } from "@/lib/server/auth-security";
 
 export async function handleAuth(request: Request): Promise<Response> {
@@ -47,22 +48,29 @@ export async function handleAuth(request: Request): Promise<Response> {
       }
       await client.query("BEGIN");
       await client.query("SET LOCAL ROLE mobflow_api");
-      const security = await checkLoginSecurity(client, request, username, undefined, true);
-      if (security.blockedUntil) {
-        await client.query("ROLLBACK");
-        return Response.json(
-          { message: "Muitas tentativas incorretas. Acesso temporariamente bloqueado por 30 minutos.", code: "AUTH_LOCKED" },
-          { status: 429, headers: { "Retry-After": String(security.retryAfterSeconds) } },
-        );
-      }
-      // The custom company-login endpoint performs Turnstile verification.
-      // Direct Better Auth sign-in is rejected while the same IP/device is suspicious.
-      if (security.captchaRequired) {
-        await client.query("ROLLBACK");
-        return Response.json(
-          { message: "É necessária uma nova verificação de segurança no login da empresa.", code: "CAPTCHA_REQUIRED" },
-          { status: 428 },
-        );
+      // The custom company-login endpoint has already checked the password,
+      // company status, device/IP risk and any required Turnstile challenge.
+      // Accept only its short-lived, signed proof to avoid repeating that risk
+      // check against a potentially different proxy IP in the desktop runtime.
+      // Requests without a valid proof keep the full Better Auth security gate.
+      const loginProof = request.headers.get("x-mobflow-login-verification") ?? "";
+      const companyLoginVerified = verifyLoginVerificationProof(request, username, loginProof);
+      if (!companyLoginVerified) {
+        const security = await checkLoginSecurity(client, request, username, undefined, true);
+        if (security.blockedUntil) {
+          await client.query("ROLLBACK");
+          return Response.json(
+            { message: "Muitas tentativas incorretas. Acesso temporariamente bloqueado por 30 minutos.", code: "AUTH_LOCKED" },
+            { status: 429, headers: { "Retry-After": String(security.retryAfterSeconds) } },
+          );
+        }
+        if (security.captchaRequired) {
+          await client.query("ROLLBACK");
+          return Response.json(
+            { message: "É necessária uma nova verificação de segurança no login da empresa.", code: "CAPTCHA_REQUIRED" },
+            { status: 428 },
+          );
+        }
       }
 
       let response: Response;
