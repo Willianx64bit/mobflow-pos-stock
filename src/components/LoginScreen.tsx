@@ -139,7 +139,6 @@ export function LoginScreen({ onLogin, onClose, mode = "empresa" }: { onLogin: (
   const [lockoutRemaining, setLockoutRemaining] = useState(0);
   const captchaContainerRef = useRef<HTMLDivElement | null>(null);
   const captchaWidgetIdRef = useRef<string | null>(null);
-  const [captchaRenderVersion, setCaptchaRenderVersion] = useState(0);
   const autoLoginAttempted = useRef(false);
   const loginInFlightRef = useRef(false);
   const [showLocationNotice, setShowLocationNotice] = useState(false);
@@ -256,7 +255,7 @@ export function LoginScreen({ onLogin, onClose, mode = "empresa" }: { onLogin: (
       if (widgetId && turnstile) turnstile.remove(widgetId);
       captchaWidgetIdRef.current = null;
     };
-  }, [captchaRequired, mode, captchaRenderVersion]);
+  }, [captchaRequired, mode]);
 
   useEffect(() => {
     if (lockoutRemaining <= 0) return;
@@ -385,7 +384,8 @@ export function LoginScreen({ onLogin, onClose, mode = "empresa" }: { onLogin: (
         if (validationResponse.status === 428 && validation?.captchaRequired) {
           setCaptchaRequired(true);
           setCaptchaToken("");
-          setCaptchaRenderVersion((version) => version + 1);
+          const turnstile = (window as Window & { turnstile?: { reset: (id: string) => void } }).turnstile;
+          if (captchaWidgetIdRef.current && turnstile) turnstile.reset(captchaWidgetIdRef.current);
           setError(String(validation?.error || "Confirme a verificação de segurança para continuar."));
           return;
         }
@@ -419,7 +419,8 @@ export function LoginScreen({ onLogin, onClose, mode = "empresa" }: { onLogin: (
           if (authStatus === 428 || authCode === "CAPTCHA_REQUIRED") {
             setCaptchaRequired(true);
             setCaptchaToken("");
-            setCaptchaRenderVersion((version) => version + 1);
+            const turnstile = (window as Window & { turnstile?: { reset: (id: string) => void } }).turnstile;
+            if (captchaWidgetIdRef.current && turnstile) turnstile.reset(captchaWidgetIdRef.current);
             setError("A verificação de segurança expirou ou precisa ser renovada. Confirme o CAPTCHA e tente novamente.");
             return;
           }
