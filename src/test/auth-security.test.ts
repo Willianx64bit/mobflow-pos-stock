@@ -204,6 +204,24 @@ describe("MobFlow persistent authentication security", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
+  it("accepts the loopback hostname only for requests marked by the desktop proxy", async () => {
+    process.env["TURNSTILE_SECRET"] = "unit-test-turnstile-secret";
+    process.env["TURNSTILE_HOSTNAMES"] = "mobflow-pdv-production.vercel.app";
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      success: true,
+      hostname: "127.0.0.1",
+    }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const desktopRequest = new Request("https://mobflow-pdv-production.vercel.app/api/mobflow/login", {
+      headers: { "x-mobflow-desktop-runtime": "1" },
+    });
+    const ordinaryRequest = new Request("https://mobflow-pdv-production.vercel.app/api/mobflow/login");
+
+    await expect(verifyCompanyLoginCaptcha(desktopRequest, "turnstile-token")).resolves.toBe(true);
+    await expect(verifyCompanyLoginCaptcha(ordinaryRequest, "turnstile-token")).resolves.toBe(false);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it("rejects Turnstile when Siteverify returns another hostname", async () => {
     process.env["TURNSTILE_SECRET"] = "unit-test-turnstile-secret";
     process.env["TURNSTILE_HOSTNAMES"] = "preview.mobflow.test";
