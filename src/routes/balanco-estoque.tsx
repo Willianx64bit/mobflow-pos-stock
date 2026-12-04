@@ -308,8 +308,8 @@ function BalancoEstoque() {
                     </div>
                   );
                 })}
+                <DraftPagination total={drafts.length} page={safeDraftPage} onPageChange={setDraftPage} />
               </div>
-              <DraftPagination total={drafts.length} page={safeDraftPage} onPageChange={setDraftPage} />
             )}
           </div>
 
