@@ -237,3 +237,5 @@ jobs:
             desktop-wrapper/dist/*.exe.sha256
           if-no-files-found: error
           retention-days: 30
+
+# Trigger a fresh build after the balance JSX correction.
