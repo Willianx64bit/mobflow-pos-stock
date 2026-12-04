@@ -403,7 +403,10 @@ export function LoginScreen({ onLogin, onClose, mode = "empresa" }: { onLogin: (
         const authResult = await withTimeout(
           mobflowAuthClient.signIn.email(
             { email, password, rememberMe: rememberLogin },
-            { fetchOptions: { headers: { "X-MobFlow-Device": getMobFlowDeviceId() } } },
+            { fetchOptions: { headers: {
+              "X-MobFlow-Device": getMobFlowDeviceId(),
+              "X-MobFlow-Login-Verification": String(validation.loginVerificationToken || ""),
+            } } },
           ),
           15000,
         );
@@ -412,6 +415,15 @@ export function LoginScreen({ onLogin, onClose, mode = "empresa" }: { onLogin: (
           const authMessage = String((authResult.error as any)?.message || "A autenticação não foi concluída.");
           const authStatus = Number((authResult.error as any)?.status || 0);
           recordDesktopLoginStage("better_auth", "failed", `http_${authStatus || "unknown"}: ${authMessage}`);
+          const authCode = String((authResult.error as any)?.code || "");
+          if (authStatus === 428 || authCode === "CAPTCHA_REQUIRED") {
+            setCaptchaRequired(true);
+            setCaptchaToken("");
+            const turnstile = (window as Window & { turnstile?: { reset: (id: string) => void } }).turnstile;
+            if (captchaWidgetIdRef.current && turnstile) turnstile.reset(captchaWidgetIdRef.current);
+            setError("A verificação de segurança expirou ou precisa ser renovada. Confirme o CAPTCHA e tente novamente.");
+            return;
+          }
           setError(authStatus === 401 || /invalid.*credential|credential.*invalid|incorrect password/i.test(authMessage)
             ? "Usuário ou senha não conferem com a autenticação da empresa."
             : `Falha na autenticação: ${authMessage}`);
