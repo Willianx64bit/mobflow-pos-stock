@@ -190,7 +190,7 @@ export async function handleMobFlowLogin(request: Request) {
     if (!authEmail) deny("Não foi possível localizar a identidade de autenticação deste usuário.", 503);
 
     await recordLoginSuccess(client, request, username, cnpj.length === 14 ? cnpj : undefined);
-    const loginVerificationToken = createLoginVerificationProof(request, username);
+    const loginVerificationToken = createLoginVerificationProof(request, authEmail);
     await client.query("SAVEPOINT login_audit_event");
     try {
       await recordLoginAuditEvent(client, request, {
