@@ -135,13 +135,26 @@ export async function handleMobFlowStock(request:Request){
    [identity.accountId,counter.rows[0].last_sequence,identity.userId,JSON.stringify(eventRows)]
   );
   await client.query("INSERT INTO public.mobflow_realtime_signals(tenant_id,last_sequence) VALUES($1,$2) ON CONFLICT(tenant_id) DO UPDATE SET last_sequence=GREATEST(public.mobflow_realtime_signals.last_sequence,EXCLUDED.last_sequence)",[identity.accountId,counter.rows[0].last_sequence]);
+  if(operationType==="adjustment") {
+   // Preserve the complete inventory-count record in the tenant snapshot.
+   // The stock_movements ledger remains the source for the movement screen,
+   // while this projection powers the dedicated Balanço history screen.
+   const adjustment={id:operationId,date:now,reason,operator:identity.displayName||identity.username,items:changes.map(x=>({
+    productId:x.p.id,code:str(x.p.code,80),name:str(x.p.name,160),unit:x.p.unit,
+    mode:x.item.mode==="set"?"definir":"somar",quantity:x.item.quantity,
+    previousStock:x.before,newStock:x.after
+   }))};
+   await client.query("INSERT INTO public.app_state(owner_id,state) VALUES($1,'{}'::jsonb) ON CONFLICT(owner_id) DO NOTHING",[identity.accountId]);
+   const saved=await client.query("UPDATE public.app_state SET state=jsonb_set(COALESCE(state,'{}'::jsonb),'{stockAdjustments}',COALESCE(CASE WHEN jsonb_typeof(state->'stockAdjustments')='array' THEN state->'stockAdjustments' ELSE '[]'::jsonb END,'[]'::jsonb)||$2::jsonb,true),updated_at=now() WHERE owner_id=$1",[identity.accountId,JSON.stringify([adjustment])]);
+   if(saved.rowCount!==1)fail("Não foi possível gravar o balanço no histórico da empresa.",409,"adjustment_history_not_saved");
+  }
   if(operationType==="transfer") {
    const transfer={id:operationId,number:writeoffNumber||("TR: "+operationId.slice(-6)),date:now,reason:"Transferência de produtos, Vendas",destinationName,destinationDocument:str(body.destinationDocument,32)||undefined,destinationPhone:str(body.destinationPhone,32)||undefined,destinationStreet:str(body.destinationStreet,160)||undefined,destinationNumber:str(body.destinationNumber,30)||undefined,destinationCep:str(body.destinationCep,16)||undefined,destinationNeighborhood:str(body.destinationNeighborhood,100)||undefined,destinationCity:str(body.destinationCity,100)||undefined,destinationState:str(body.destinationState,2)||undefined,costMode,operator:identity.displayName||identity.username,items:changes.map(x=>({productId:x.p.id,code:str(x.p.code,80),ref:undefined,name:str(x.p.name,160),unit:x.p.unit,quantity:x.item.quantity,previousStock:x.before,newStock:x.after,costMode,unitCost:x.unitValue,totalCost:x.value}))};
    await client.query("INSERT INTO public.app_state(owner_id,state) VALUES($1,'{}'::jsonb) ON CONFLICT(owner_id) DO NOTHING",[identity.accountId]);
    const transferSaved=await client.query("UPDATE public.app_state SET state=jsonb_set(COALESCE(state,'{}'::jsonb),'{stockTransfers}',COALESCE(CASE WHEN jsonb_typeof(state->'stockTransfers')='array' THEN state->'stockTransfers' ELSE '[]'::jsonb END,'[]'::jsonb)||$2::jsonb,true),updated_at=now() WHERE owner_id=$1",[identity.accountId,JSON.stringify([transfer])]);
    if(transferSaved.rowCount!==1)fail("Não foi possível gravar o destino da transferência.",409,"transfer_state_not_found");
    const publicProjection={id:operationId,number:transfer.number,date:now,reason:transfer.reason,destinationName,costMode,operator:transfer.operator,items:transfer.items.map(x=>({productId:x.productId,code:x.code,name:x.name,unit:x.unit,quantity:x.quantity,previousStock:x.previousStock,newStock:x.newStock,costMode:x.costMode,unitCost:x.unitCost,totalCost:x.totalCost}))};
-   await client.query("SELECT public.mobflow_append_sync_event($1::uuid,$2::uuid,'stock','manual','stock_transfer',$3,$4::jsonb)",[randomUUID(),stableUuid(identity.accountId+":stock-transfer-event:"+body.idempotencyKey),operationId,JSON.stringify({operation:"upsert",snapshotAvailable:true,itemCount:transfer.items.length,operationType:"transfer",number:transfer.number})]);
+   await client.query("SELECT public.mobflow_append_sync_event($1::uuid,$2::uuid,'stock','manual','stock_transfer',$3,$4::jsonb)",[randomUUID(),stableUuid(identity.accountId+":stock-transfer-event:"+body.idempotencyKey),operationId,JSON.stringify({operation:"upsert",snapshotAvailable:true,itemCount:transfer.items.length,operationType:"transfer",number:transfer.number,stockOperation:publicProjection})]);
   }
   if(operationType==="writeoff") {
    const projection={id:operationId,number:writeoffNumber||("NF: "+operationId.slice(-5)),date:now,reason,costMode,donationDestination:reason==="Doação"?donationDestination:undefined,operator:identity.displayName||identity.username,items:changes.map(x=>({productId:x.p.id,code:str(x.p.code,80),name:str(x.p.name,160),unit:x.p.unit,quantity:x.item.quantity,previousStock:x.before,newStock:x.after,costMode,unitCost:x.unitValue,totalCost:x.value}))};
