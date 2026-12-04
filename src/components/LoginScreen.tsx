@@ -401,7 +401,10 @@ export function LoginScreen({ onLogin, onClose, mode = "empresa" }: { onLogin: (
         }
         recordDesktopLoginStage("better_auth", "started");
         const authResult = await withTimeout(
-          mobflowAuthClient.signIn.email({ email, password, rememberMe: rememberLogin }),
+          mobflowAuthClient.signIn.email(
+            { email, password, rememberMe: rememberLogin },
+            { fetchOptions: { headers: { "X-MobFlow-Device": getMobFlowDeviceId() } } },
+          ),
           15000,
         );
         if (authResult.error) {
