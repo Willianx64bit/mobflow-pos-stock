@@ -336,7 +336,13 @@ export function LoginScreen({ onLogin, onClose, mode = "empresa" }: { onLogin: (
           return;
         }
         const authResult = await withTimeout(
-          mobflowAuthClient.signIn.email({ email, password }),
+          mobflowAuthClient.signIn.email(
+            { email, password },
+            { fetchOptions: { headers: {
+              "X-MobFlow-Device": getMobFlowDeviceId(),
+              "X-MobFlow-Login-Verification": String(validation.loginVerificationToken || ""),
+            } } },
+          ),
           15000,
         );
         if (authResult.error) {
