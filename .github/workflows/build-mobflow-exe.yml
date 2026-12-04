@@ -1,5 +1,6 @@
 name: Build MobFlow Windows EXE
 # Rebuild requested after desktop outbox/reconnection fixes.
+# Trigger rebuild after JSX pagination correction.
 
 on:
   workflow_dispatch:
