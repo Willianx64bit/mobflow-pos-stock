@@ -498,3 +498,5 @@ function BalancoEstoque() {
     </div>
   );
 }
+
+// Rebuild validation: JSX pagination is kept inside the step-2 product list container.
