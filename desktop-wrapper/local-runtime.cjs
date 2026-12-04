@@ -37,6 +37,9 @@ async function proxyRequest(request, response, remoteOrigin, fetchImpl) {
   // Better Auth validates Origin against the official application host.
   headers.set("origin", remoteOrigin);
   headers.set("referer", remoteOrigin + "/");
+  // Mark requests proxied from the loopback Electron shell so the backend can
+  // validate Turnstile tokens issued for 127.0.0.1 without widening web origins.
+  headers.set("x-mobflow-desktop-runtime", "1");
   const method = request.method || "GET";
   const init = { method, headers, redirect: "manual" };
   if (method !== "GET" && method !== "HEAD") {
