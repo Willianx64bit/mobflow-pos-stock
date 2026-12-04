@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { ensureOnlineOperationsImport, parseOperationsSpreadsheet } from "@/lib/operations-spreadsheet-import";
 import { AppHeader } from "@/components/AppHeader";
+import { DraftPagination } from "@/components/DraftPagination";
 import { productHasBarcode, cacheImportedProducts, actions, brl, confirmLastDomainCommand, hydrateStore, useStore, formatCpfCnpj, normalizeDocument, type Product, type BusinessContact } from "@/lib/store";
 import { ArrowLeft, PackageMinus, Search, Trash2, CheckCircle2, Pencil, Save, Download, Loader2, Filter, History } from "lucide-react";
 
@@ -10,6 +11,9 @@ export const Route = createFileRoute("/baixa-produtos")({ head: () => ({ meta: [
 function BaixaProdutos() {
  const navigate=useNavigate(), products=useStore(s=>s.products), history=useStore(s=>s.stockWriteoffs??[]), otherHistory=useStore(s=>s.stockTransfers??[]), settings=useStore(s=>s.settings), companyName=useStore(s=>s.settings?.companyName??"");
  const productsById=useMemo(()=>new Map(products.map(product=>[product.id,product])),[products]);
+ const [draftPage,setDraftPage]=useState(0);
+ const visibleDrafts=useMemo(()=>drafts.slice(draftPage*50,(draftPage+1)*50),[drafts,draftPage]);
+ useEffect(()=>{setDraftPage(current=>Math.min(current,Math.max(0,Math.ceil(drafts.length/50)-1)));},[drafts.length]);
  const [companyCnpj,setCompanyCnpj]=useState(String((settings as any)?.companyCnpj??"").trim());
  useEffect(()=>{ let active=true; try { const saved=String((settings as any)?.companyCnpj??"").trim(); const legacy=String(localStorage.getItem("mobflow-company-cnpj")??"").trim(); if(active)setCompanyCnpj(saved||legacy); } catch { if(active)setCompanyCnpj(String((settings as any)?.companyCnpj??"").trim()); } return ()=>{active=false}; },[settings]);
  const contacts=useStore(s=>s.contacts??[]);
@@ -52,6 +56,7 @@ function BaixaProdutos() {
       await ensureOnlineOperationsImport();
       const imported = await parseOperationsSpreadsheet(file, products, drafts.map((draft) => draft.productId));
       cacheImportedProducts(imported.map((item) => item.product));
+      setDraftPage(0);
       setDrafts((old) => [...old, ...imported.map(({ productId, quantity }) => ({ productId, quantity: String(quantity) }))]);
       setImportedSpreadsheet(true);
       setMessage(`${imported.length} produto(s) importado(s). Confira o lote antes de confirmar.`);
@@ -86,11 +91,12 @@ function BaixaProdutos() {
  <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-border bg-secondary/40 p-3"><div><div className="flex items-center gap-2"><p className="text-sm md:text-base font-semibold">Ação rápida</p>{quickInsert && <span className="text-[10px] font-bold tracking-wide text-emerald-600 dark:text-emerald-400">ATIVO</span>}</div></div><button type="button" role="switch" aria-checked={quickInsert} onClick={()=>{setQuickInsert(v=>!v);setQuery("");setError("");setMessage("");}} aria-label="Ativar inserção rápida por código de barras" className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 ${quickInsert?"bg-emerald-600":"bg-muted"}`}><span className={`pointer-events-none absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-md ring-1 ring-black/10 transition-all duration-200 ${quickInsert?"left-[22px]":"left-0.5"}`}/></button></div><div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-secondary/30 p-3"><div><p className="text-sm md:text-base font-semibold">Planilha de importação</p></div><button type="button" onClick={downloadImportTemplate} className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm md:text-base font-bold text-primary-foreground"><Download className="h-4 w-4"/>Baixar planilha modelo</button><label aria-disabled={importingSpreadsheet} className={`inline-flex items-center gap-2 rounded-xl border border-primary px-4 py-2.5 text-sm md:text-base font-bold text-primary ${importingSpreadsheet?"cursor-wait opacity-70":"cursor-pointer"}`}>{importingSpreadsheet?<><Loader2 className="h-4 w-4 animate-spin"/>Importando...</>:"Importar planilha"}<input type="file" accept=".xlsx,.xls,.csv" disabled={importingSpreadsheet} className="sr-only" onChange={e=>{void handleSpreadsheetImport(e.target.files?.[0]??null);e.currentTarget.value="";}}/></label></div><label className="mb-2 block text-sm md:text-base font-semibold">Adicionar produto</label><div className="relative"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"/><input value={query} onChange={e=>{const value=e.target.value;setQuery(value);setError("");if(quickInsert&&value.trim()){const scannedProduct=products.find(p=>productHasBarcode(p,value.trim()));if(scannedProduct)add(scannedProduct);}}} onKeyDown={handleScannerKeyDown} placeholder={quickInsert?"Digite ou bipe o código de barras":"Código de barras, nome ou REF"} autoComplete="off" className="field w-full text-base md:text-lg pl-10"/></div>
  {results.length>0&&<div className="mt-2 overflow-hidden rounded-xl border border-border bg-background">{results.map(p=><button key={p.id} onClick={()=>add(p)} className="flex w-full items-center gap-3 border-b border-border px-3 py-3 text-left"><span className="min-w-0 flex-1"><b className="block">{p.name}</b><small className="text-muted-foreground">Código: {p.code} · REF: {p.ref||"—"}</small></span><span className="text-sm md:text-base">Estoque: {p.stock}</span><b className="text-primary">+ Adicionar</b></button>)}</div>}
   <h2 className="mb-3 mt-6 font-semibold">Produtos da baixa ({drafts.length})</h2>
-  {drafts.map((d) => {
+  {visibleDrafts.map((d) => {
     const p = productsById.get(d.productId);
     if (!p) return null;
     return <div key={p.id} className="mb-3 flex items-center gap-3 rounded-xl border border-border bg-background px-3 py-3"><div className="min-w-0 flex-1"><div className="truncate text-sm md:text-base font-semibold"><span className="font-mono text-xs md:text-sm text-muted-foreground">{p.code}</span> — {p.name}</div><div className="mt-1 text-sm md:text-base text-muted-foreground">Quantidade: <b>{d.quantity || "—"} {p.unit}</b></div></div><button onClick={() => setEditingId(p.id)} aria-label={`Editar ${p.name}`} className="rounded-lg p-2 text-primary hover:bg-primary/10"><Pencil className="h-4 w-4" /></button><button onClick={() => setDrafts((old) => old.filter((x) => x.productId !== p.id))} aria-label="Remover" className="rounded-lg p-2"><Trash2 className="h-4 w-4" /></button></div>;
   })}
+  <DraftPagination total={drafts.length} page={draftPage} onPageChange={setDraftPage} />
   {editingId && (() => {
     const d = drafts.find((x) => x.productId === editingId);
     const p = productsById.get(editingId);
