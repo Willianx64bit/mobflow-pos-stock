@@ -1,6 +1,7 @@
 name: Build MobFlow Windows EXE
 # Rebuild requested after desktop outbox/reconnection fixes.
 # Trigger rebuild after JSX pagination correction.
+# Include corrected balance screen in this desktop package validation.
 
 on:
   workflow_dispatch:
