@@ -305,6 +305,12 @@ export async function verifyCompanyLoginCaptcha(request: Request, token: string)
   const secret = process.env["TURNSTILE_SECRET"]?.trim();
   const allowedHosts = (process.env["TURNSTILE_HOSTNAMES"] ?? "").split(",").map((host) => host.trim().toLowerCase()).filter(Boolean);
   const requestHost = new URL(request.url).hostname.toLowerCase();
+  const isDesktopRuntime = request.headers.get("x-mobflow-desktop-runtime") === "1";
+  const acceptedTokenHosts = new Set(allowedHosts);
+  // The packaged Electron renderer runs on its isolated loopback origin.
+  // Only the desktop proxy adds this marker; normal web logins remain limited
+  // to the explicitly configured production hostnames.
+  if (isDesktopRuntime) acceptedTokenHosts.add("127.0.0.1");
   if (!secret || !allowedHosts.includes(requestHost) || !token || token.length > 2048) return false;
 
   const body = new URLSearchParams({ secret, response: token, idempotency_key: randomUUID() });
@@ -320,7 +326,7 @@ export async function verifyCompanyLoginCaptcha(request: Request, token: string)
     if (!response.ok) return false;
     const result = await response.json() as { success?: boolean; hostname?: string };
     return result.success === true && typeof result.hostname === "string" &&
-      allowedHosts.includes(result.hostname.toLowerCase());
+      acceptedTokenHosts.has(result.hostname.toLowerCase());
   } catch {
     return false;
   }
