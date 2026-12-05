@@ -166,17 +166,13 @@ export async function handleMobFlowLogin(request: Request) {
         // were routed to the dedicated Better Auth database. Verify the existing
         // bcrypt hash first, then copy only this user's identity into auth storage.
         if (!credential?.password) {
-          const legacy = await client.query<{ password: string | null; email: string }>(
-            `SELECT a.password, u.email
-             FROM public."account" a
-             JOIN public."user" u ON u.id = a."userId"
-             WHERE a."userId" = $1 AND a."accountId" = $1
-               AND a."providerId" = 'credential'
-             LIMIT 1`,
+          const legacy = await client.query<{ password_hash: string | null; email: string }>(
+            `SELECT password_hash, email
+             FROM public.mobflow_get_legacy_pdv_credential($1::uuid)`,
             [profile.id],
           );
           const legacyCredential = legacy.rows[0];
-          if (!legacyCredential?.password || !(await bcrypt.compare(password, legacyCredential.password))) {
+          if (!legacyCredential?.password_hash || !(await bcrypt.compare(password, legacyCredential.password_hash))) {
             deny("Usuário ou senha inválido.");
           }
 
@@ -194,7 +190,7 @@ export async function handleMobFlowLogin(request: Request) {
                VALUES ($1,$1,'credential',$1,$2,$3,$3)
                ON CONFLICT ("providerId","accountId")
                DO UPDATE SET password=EXCLUDED.password,"updatedAt"=EXCLUDED."updatedAt"`,
-              [profile.id, legacyCredential.password, migratedAt],
+              [profile.id, legacyCredential.password_hash, migratedAt],
             );
             await authClient.query("COMMIT");
           } catch (migrationError) {
