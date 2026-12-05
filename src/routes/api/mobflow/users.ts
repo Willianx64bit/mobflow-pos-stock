@@ -127,43 +127,26 @@ async function handleUsers(request: Request) {
 
       const id = randomUUID();
       const passwordHash = await bcrypt.hash(password, 12);
-      const authClient = await getMobFlowAuthPool().connect();
-      let authCommitted = false;
-      try {
-        await authClient.query("BEGIN");
-        await authClient.query(
-          `INSERT INTO public."user" (id,name,email,"emailVerified","createdAt","updatedAt")
-           VALUES ($1,$2,$3,true,now(),now())`,
-          [id, displayName, emailFor(username, identity.accountId)],
-        );
-        await authClient.query(
-          `INSERT INTO public."account" (id,"accountId","providerId","userId",password,"createdAt","updatedAt")
-           VALUES ($1,$1,'credential',$1,$2,now(),now())`,
-          [id, passwordHash],
-        );
-        const created = await client.query<{ created: boolean }>(
-          `SELECT public.mobflow_create_pdv_profile(
-            $1::uuid, $2::uuid, $3::uuid, $4, $5, $6::jsonb
-          ) AS created`,
-          [identity.userId, identity.accountId, id, username, displayName, JSON.stringify(permissions)],
-        );
-        if (!created.rows[0]?.created) deny("Não foi possível confirmar a criação do usuário.", 500);
-        await authClient.query("COMMIT");
-        authCommitted = true;
-        await client.query("COMMIT");
-        transactionOpen = false;
-      } catch (createError) {
-        await authClient.query("ROLLBACK").catch(() => undefined);
-        if (authCommitted) {
-          await authClient.query("BEGIN").catch(() => undefined);
-          await authClient.query(`DELETE FROM public."account" WHERE "userId"=$1`, [id]).catch(() => undefined);
-          await authClient.query(`DELETE FROM public."user" WHERE id=$1`, [id]).catch(() => undefined);
-          await authClient.query("COMMIT").catch(() => undefined);
-        }
-        throw createError;
-      } finally {
-        authClient.release();
-      }
+      // A função SECURITY DEFINER grava perfil, usuário Better Auth e credencial
+      // numa única transação. Não inserir user/account separadamente aqui.
+      const created = await client.query<{ created: boolean }>(
+        `SELECT public.mobflow_create_pdv_user(
+          $1::uuid, $2::uuid, $3::uuid, $4, $5, $6::jsonb, $7, $8
+        ) AS created`,
+        [
+          identity.userId,
+          identity.accountId,
+          id,
+          username,
+          displayName,
+          JSON.stringify(permissions),
+          passwordHash,
+          emailFor(username, identity.accountId),
+        ],
+      );
+      if (!created.rows[0]?.created) deny("Não foi possível confirmar a criação do usuário.", 500);
+      await client.query("COMMIT");
+      transactionOpen = false;
       return Response.json({ ok: true, userId: id, username });
     }
 
