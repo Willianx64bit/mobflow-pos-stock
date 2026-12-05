@@ -34,7 +34,7 @@ function hasValidFileSignature(bytes: Buffer, mimeType: string) {
 
 const cleanDigits = (value: unknown) => String(value ?? "").replace(/\D/g, "");
 const normalizeUsername = (value: unknown) => String(value ?? "").trim().toUpperCase();
-const authEmail = (username: string) => username.toLowerCase().replace(/[^a-z0-9._-]/g, "-") + "@accounts.mobflow.local";
+const authEmail = (username: string, accountId: string) => `${username.toLowerCase().replace(/[^a-z0-9._-]/g, "-")}-${accountId.replace(/-/g, "")}@accounts.mobflow.local`;
 const tlv = (id: string, value: string) => id + String(value.length).padStart(2, "0") + value;
 
 function crc16(input: string) {
@@ -150,8 +150,8 @@ async function completeManagerSetup(body: Record<string, unknown>) {
     }
     await client.query("SELECT set_config('app.account_id', $1, true)", [company.account_id]);
     const duplicate = await client.query(
-      "SELECT id FROM public.profiles WHERE username=$1 AND id<>$2 LIMIT 1",
-      [username, company.account_id],
+      "SELECT id FROM public.profiles WHERE account_id=$2 AND username=$1 AND id<>$3 LIMIT 1",
+      [username, company.account_id, company.account_id],
     );
     if (duplicate.rows.length) {
       await client.query("ROLLBACK");
@@ -159,7 +159,7 @@ async function completeManagerSetup(body: Record<string, unknown>) {
     }
     const updatedUser = await client.query(
       `UPDATE public."user" SET email=$2,name=$3,"emailVerified"=true,"updatedAt"=now() WHERE id=$1`,
-      [company.account_id, authEmail(username), username],
+      [company.account_id, authEmail(username, company.account_id), username],
     );
     if (!updatedUser.rowCount) {
       await client.query("ROLLBACK");
@@ -255,15 +255,12 @@ async function createCompany(body: Record<string, unknown>) {
     const duplicates = await client.query(
       `SELECT
         EXISTS(SELECT 1 FROM public.companies WHERE cnpj=$1) AS cnpj_exists,
-        EXISTS(SELECT 1 FROM public.companies WHERE lower(email)=lower($2)) AS email_exists,
-        EXISTS(SELECT 1 FROM public.profiles WHERE username=$3) AS username_exists,
-        EXISTS(SELECT 1 FROM public.account_allowlist WHERE username=$3) AS allowlist_exists`,
-      [cnpj, email, username],
+        EXISTS(SELECT 1 FROM public.companies WHERE lower(email)=lower($2)) AS email_exists`,
+      [cnpj, email],
     );
     const duplicate = duplicates.rows[0];
     if (duplicate.cnpj_exists) { await client.query("ROLLBACK"); return errorResponse("Já existe um cadastro com esse CNPJ.", 409); }
     if (duplicate.email_exists) { await client.query("ROLLBACK"); return errorResponse("Já existe um cadastro com esse e-mail.", 409); }
-    if (duplicate.username_exists || duplicate.allowlist_exists) { await client.query("ROLLBACK"); return errorResponse("Esse nome de usuário já está em uso.", 409); }
 
     const id = randomUUID();
     const now = new Date();
@@ -274,7 +271,7 @@ async function createCompany(body: Record<string, unknown>) {
     await client.query(
       `INSERT INTO public."user" (id,name,email,"emailVerified","createdAt","updatedAt")
        VALUES ($1,$2,$3,true,$4,$4)`,
-      [id, username, authEmail(username), now],
+      [id, username, authEmail(username, id), now],
     );
     await client.query(
       `INSERT INTO public."account" (id,"accountId","providerId","userId",password,"createdAt","updatedAt")
