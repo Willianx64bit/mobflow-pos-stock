@@ -84,3 +84,30 @@ REVOKE ALL ON FUNCTION public.mobflow_create_pdv_user(uuid, uuid, uuid, text, te
   FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.mobflow_create_pdv_user(uuid, uuid, uuid, text, text, jsonb, text, text)
   TO mobflow_api;
+
+
+-- One-time bridge: expose a narrowly scoped legacy credential only for an
+-- active PDV profile, so existing users can be migrated after password proof.
+CREATE OR REPLACE FUNCTION public.mobflow_get_legacy_pdv_credential(p_user_id uuid)
+RETURNS TABLE (password_hash text, email text)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $function$
+  SELECT a.password, u.email
+  FROM public.profiles p
+  JOIN public.account a
+    ON a."userId" = p.id::text
+   AND a."accountId" = p.id::text
+   AND a."providerId" = 'credential'
+  JOIN public."user" u ON u.id = a."userId"
+  WHERE p.id = p_user_id
+    AND p.role = 'pdv'
+    AND p.active = true
+  LIMIT 1
+$function$;
+
+ALTER FUNCTION public.mobflow_get_legacy_pdv_credential(uuid) OWNER TO mobflow_owner;
+REVOKE ALL ON FUNCTION public.mobflow_get_legacy_pdv_credential(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.mobflow_get_legacy_pdv_credential(uuid) TO mobflow_api;
