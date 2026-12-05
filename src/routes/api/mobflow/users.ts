@@ -127,27 +127,74 @@ async function handleUsers(request: Request) {
 
       const id = randomUUID();
       const passwordHash = await bcrypt.hash(password, 12);
-      // A função SECURITY DEFINER grava perfil, usuário Better Auth e credencial
-      // numa única transação. Não inserir user/account separadamente aqui.
-      const created = await client.query<{ created: boolean }>(
-        `SELECT public.mobflow_create_pdv_user(
-          $1::uuid, $2::uuid, $3::uuid, $4, $5, $6::jsonb, $7, $8
-        ) AS created`,
-        [
-          identity.userId,
-          identity.accountId,
-          id,
-          username,
-          displayName,
-          JSON.stringify(permissions),
-          passwordHash,
-          emailFor(username, identity.accountId),
-        ],
-      );
-      if (!created.rows[0]?.created) deny("Não foi possível confirmar a criação do usuário.", 500);
-      await client.query("COMMIT");
-      transactionOpen = false;
-      return Response.json({ ok: true, userId: id, username });
+      // Better Auth usa um banco separado do banco operacional do PDV.
+      // Criar a identidade e o hash no banco de autenticação; o SECURITY DEFINER
+      // abaixo grava somente o perfil/allowlist no banco operacional.
+      const authClient = await getMobFlowAuthPool().connect();
+      let authTransactionOpen = false;
+      let authCommitted = false;
+      let profileCommitted = false;
+      try {
+        await authClient.query("BEGIN");
+        authTransactionOpen = true;
+        const authCreatedAt = new Date();
+        const authEmail = emailFor(username, identity.accountId);
+        await authClient.query(
+          `INSERT INTO public."user" (id,name,email,"emailVerified","createdAt","updatedAt")
+           VALUES ($1,$2,$3,true,$4,$4)`,
+          [id, displayName, authEmail, authCreatedAt],
+        );
+        await authClient.query(
+          `INSERT INTO public."account" (id,"accountId","providerId","userId",password,"createdAt","updatedAt")
+           VALUES ($1,$1,'credential',$1,$2,$3,$3)`,
+          [id, passwordHash, authCreatedAt],
+        );
+
+        const created = await client.query<{ created: boolean }>(
+          `SELECT public.mobflow_create_pdv_user(
+            $1::uuid, $2::uuid, $3::uuid, $4, $5, $6::jsonb, $7, $8
+          ) AS created`,
+          [
+            identity.userId,
+            identity.accountId,
+            id,
+            username,
+            displayName,
+            JSON.stringify(permissions),
+            passwordHash,
+            authEmail,
+          ],
+        );
+        if (!created.rows[0]?.created) deny("Não foi possível confirmar a criação do usuário.", 500);
+
+        // Commit the auth identity first. If the operational commit fails,
+        // compensate by deleting only this newly generated auth identity.
+        await authClient.query("COMMIT");
+        authTransactionOpen = false;
+        authCommitted = true;
+        await client.query("COMMIT");
+        transactionOpen = false;
+        profileCommitted = true;
+        return Response.json({ ok: true, userId: id, username });
+      } catch (createError) {
+        if (authTransactionOpen) {
+          await authClient.query("ROLLBACK").catch(() => undefined);
+          authTransactionOpen = false;
+        }
+        if (authCommitted && !profileCommitted) {
+          const cleanupClient = await getMobFlowAuthPool().connect();
+          try {
+            await cleanupClient.query("DELETE FROM public.\"user\" WHERE id=$1", [id]);
+          } catch (cleanupError) {
+            console.error("[MobFlow user provisioning] Auth compensation failed", cleanupError instanceof Error ? cleanupError.message : "unknown error");
+          } finally {
+            cleanupClient.release();
+          }
+        }
+        throw createError;
+      } finally {
+        authClient.release();
+      }
     }
 
     const managerResult = await client.query<{ cnpj: string }>(
