@@ -275,15 +275,12 @@ async function createCompany(body: Record<string, unknown>) {
     const duplicates = await client.query(
       `SELECT
         EXISTS(SELECT 1 FROM public.companies WHERE cnpj=$1) AS cnpj_exists,
-        EXISTS(SELECT 1 FROM public.companies WHERE lower(email)=lower($2)) AS email_exists,
-        EXISTS(SELECT 1 FROM public.profiles WHERE username=$3 AND cnpj=$1) AS username_exists,
-        EXISTS(SELECT 1 FROM public.account_allowlist WHERE username=$3 AND cnpj=$1) AS allowlist_exists`,
-      [cnpj, email, username],
+        EXISTS(SELECT 1 FROM public.companies WHERE lower(email)=lower($2)) AS email_exists`,
+      [cnpj, email],
     );
     const duplicate = duplicates.rows[0];
     if (duplicate.cnpj_exists) { await client.query("ROLLBACK"); return errorResponse("Já existe um cadastro com esse CNPJ.", 409); }
     if (duplicate.email_exists) { await client.query("ROLLBACK"); return errorResponse("Já existe um cadastro com esse e-mail.", 409); }
-    if (duplicate.username_exists || duplicate.allowlist_exists) { await client.query("ROLLBACK"); return errorResponse("Esse nome de usuário já está em uso.", 409); }
 
     const id = randomUUID();
     const now = new Date();
