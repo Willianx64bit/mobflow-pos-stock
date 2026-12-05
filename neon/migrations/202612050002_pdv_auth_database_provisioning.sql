@@ -79,7 +79,7 @@ END;
 $function$;
 
 ALTER FUNCTION public.mobflow_create_pdv_user(uuid, uuid, uuid, text, text, jsonb, text, text)
-  OWNER TO mobflow_pdv_test_owner;
+  OWNER TO mobflow_owner;
 REVOKE ALL ON FUNCTION public.mobflow_create_pdv_user(uuid, uuid, uuid, text, text, jsonb, text, text)
   FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.mobflow_create_pdv_user(uuid, uuid, uuid, text, text, jsonb, text, text)
