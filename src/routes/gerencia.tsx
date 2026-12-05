@@ -198,7 +198,7 @@ function Gerencia() {
           throw new Error("Não foi possível verificar a permissão da Gerência.");
         }
         let needsFirstUser = false;
-        if (securityStatus.role === "manager" && securityStatus.configured) {
+        if (securityStatus.canManage === true && securityStatus.configured) {
           const usersResult = await postBetterAuth("/api/mobflow/users", { action: "list" });
           const { data: usersData, error: usersError } = usersResult;
           if (usersError || !Array.isArray(usersData?.users)) throw new Error("Não foi possível verificar o primeiro usuário.");
@@ -240,13 +240,14 @@ function Gerencia() {
         return;
       }
       setManagerPasswordConfigured(true);
-      setFirstUserRequired(false);
+      // Após configurar a senha exclusiva, o primeiro usuário deve ser criado
+      // imediatamente nesta mesma etapa, sem depender de navegação para Configurações.
+      setFirstUserRequired(true);
       sessionStorage.setItem("mobflow-management", "1");
       setUnlocked(true);
       setSetupPassword("");
       setSetupPasswordConfirm("");
       setPasswordError("");
-      navigate({ to: "/configuracoes" });
     } catch {
       setSetupPasswordError("Não foi possível conectar ao servidor.");
     } finally {
